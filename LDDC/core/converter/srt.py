@@ -6,6 +6,8 @@ from LDDC.common.time import get_divmod_time
 
 from .share import get_lyrics_lines
 
+DEFAULT_LAST_LINE_DURATION_MS = 3000
+
 
 def ms2srt_timestamp(ms: int) -> str:
     h, m, s, ms = get_divmod_time(ms)
@@ -22,9 +24,13 @@ def srt_converter(lyrics_dict: MultiLyricsData,
     lyrics_orig = get_full_timestamps_lyrics_data(lyrics_dict["orig"], duration=duration * 1000 if duration is not None else None, only_line=True)
 
     for orig_i, orig_line in enumerate(lyrics_orig):
-        orig_start, orig_end = orig_line[0], orig_line[1]
-        if orig_start is None or orig_end is None:
+        orig_start, orig_end = orig_line.start, orig_line.end
+        if orig_start is None:
             continue
+        if orig_end is None:
+            if orig_i != len(lyrics_orig) - 1:
+                continue
+            orig_end = orig_start + DEFAULT_LAST_LINE_DURATION_MS
         srt_text += f"{orig_i + 1}\n{ms2srt_timestamp(orig_start)} --> {ms2srt_timestamp(orig_end)}\n"
 
         for lyrics_line, _ in get_lyrics_lines(lyrics_dict, langs_order, orig_i, orig_line, langs_mapping):
