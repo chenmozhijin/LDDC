@@ -106,8 +106,8 @@ class Source(Enum):
         match self:
             case Source.MULTI:
                 return (SearchType.SONG, SearchType.ALBUM, SearchType.SONGLIST)
-            case Source.QM:
-                return (SearchType.SONG, SearchType.ALBUM, SearchType.SONGLIST)
+            case Source.QM:  # u.y.qq.com 搜索被风控后只剩旧版单曲搜索
+                return (SearchType.SONG,)
             case Source.KG:
                 return (SearchType.SONG, SearchType.ALBUM, SearchType.SONGLIST)
             case Source.NE:
