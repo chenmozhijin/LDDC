@@ -1,8 +1,12 @@
+// Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+// 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
 import 'app_localizations_en.dart';
@@ -81,8 +85,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -90,9 +93,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -105,6 +106,90 @@ abstract class AppLocalizations {
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
   ];
+
+  /// No description provided for @settingsSafPermissionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder access'**
+  String get settingsSafPermissionsTitle;
+
+  /// No description provided for @settingsDefaultSaveRootAuthorizationRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'LDDC needs folder access again. Choose the save folder with the folder picker.'**
+  String get settingsDefaultSaveRootAuthorizationRequired;
+
+  /// No description provided for @settingsNoticeDefaultSaveRootAuthorizationFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder access could not be saved. Choose the save folder with the folder picker.'**
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed;
+
+  /// No description provided for @settingsSafPermissionsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Releasing access stops tasks using this folder. Select the folder again to use it later.'**
+  String get settingsSafPermissionsDescription;
+
+  /// No description provided for @settingsSafPermissionsRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh access'**
+  String get settingsSafPermissionsRefresh;
+
+  /// No description provided for @settingsSafPermissionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No saved folder access.'**
+  String get settingsSafPermissionsEmpty;
+
+  /// No description provided for @settingsSafPermissionsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load folder access. Try again.'**
+  String get settingsSafPermissionsLoadFailed;
+
+  /// No description provided for @settingsSafPermissionsRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Release access'**
+  String get settingsSafPermissionsRelease;
+
+  /// No description provided for @settingsSafPermissionsReleasing.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopping related tasks and releasing access…'**
+  String get settingsSafPermissionsReleasing;
+
+  /// No description provided for @settingsSafPermissionsReleased.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder access released'**
+  String get settingsSafPermissionsReleased;
+
+  /// No description provided for @settingsSafPermissionsReleaseFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not release access. Try again.'**
+  String get settingsSafPermissionsReleaseFailed;
+
+  /// No description provided for @safPermissionRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder access is no longer valid. Select the affected folder again.'**
+  String get safPermissionRevoked;
+
+  /// No description provided for @safPermissionRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Read'**
+  String get safPermissionRead;
+
+  /// No description provided for @safPermissionWrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Write'**
+  String get safPermissionWrite;
 
   /// SAF 目录树没有可读显示名时的占位文案（界面绝不显示 content:// ）
   ///
@@ -141,6 +226,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed'**
   String get commonFailed;
+
+  /// No description provided for @commonCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get commonCustom;
 
   /// No description provided for @commonSkipped.
   ///
@@ -1728,6 +1819,36 @@ abstract class AppLocalizations {
   /// **'The batch conversion page encountered an error'**
   String get batchConvertPageErrorFallback;
 
+  /// No description provided for @batchConvertPageImportFilesFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not import files: {detail}'**
+  String batchConvertPageImportFilesFailed(String detail);
+
+  /// No description provided for @batchConvertPageSelectDirectoryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not select a folder: {detail}'**
+  String batchConvertPageSelectDirectoryFailed(String detail);
+
+  /// No description provided for @batchConvertPageImportSafDirectoryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not import the selected folder: {detail}'**
+  String batchConvertPageImportSafDirectoryFailed(String detail);
+
+  /// No description provided for @batchConvertPageScanDirectoryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not scan the folder: {detail}'**
+  String batchConvertPageScanDirectoryFailed(String detail);
+
+  /// No description provided for @batchConvertPageScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder scan failed: {detail}'**
+  String batchConvertPageScanFailed(String detail);
+
   /// No description provided for @batchConvertRetryImport.
   ///
   /// In en, this message translates to:
@@ -2219,6 +2340,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No matching results found'**
   String get searchTableStatusNoResults;
+
+  /// No description provided for @searchTableStatusStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Search stopped. Search the current keyword again.'**
+  String get searchTableStatusStopped;
 
   /// No description provided for @searchTableStatusEmptyList.
   ///
@@ -4236,6 +4363,30 @@ abstract class AppLocalizations {
   /// **'Instrumental'**
   String get desktopWindowInfoInstrumental;
 
+  /// No description provided for @desktopLyricsAutoFetching.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetching lyrics automatically...'**
+  String get desktopLyricsAutoFetching;
+
+  /// No description provided for @desktopLyricsAutoFetchPlainText.
+  ///
+  /// In en, this message translates to:
+  /// **'The automatically fetched lyrics are plain text and cannot be displayed.'**
+  String get desktopLyricsAutoFetchPlainText;
+
+  /// No description provided for @desktopLyricsInstrumental.
+  ///
+  /// In en, this message translates to:
+  /// **'Instrumental'**
+  String get desktopLyricsInstrumental;
+
+  /// No description provided for @desktopLyricsMissingSongInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'No title or file name was available, so lyrics could not be fetched automatically.'**
+  String get desktopLyricsMissingSongInfo;
+
   /// No description provided for @desktopWindowControlConnectionLost.
   ///
   /// In en, this message translates to:
@@ -4247,6 +4398,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The player connection was lost. Desktop lyrics were closed.'**
   String get desktopWindowClientDisconnected;
+
+  /// No description provided for @desktopWindowRemoteLyricsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the downloaded lyrics automatically.'**
+  String get desktopWindowRemoteLyricsSaveFailed;
+
+  /// No description provided for @desktopWindowLibraryLinkSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update the song\'s linked lyrics settings.'**
+  String get desktopWindowLibraryLinkSaveFailed;
+
+  /// No description provided for @lyricsOffsetDecreaseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease lyric offset by 100 ms'**
+  String get lyricsOffsetDecreaseTooltip;
+
+  /// No description provided for @lyricsOffsetIncreaseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase lyric offset by 100 ms'**
+  String get lyricsOffsetIncreaseTooltip;
+
+  /// No description provided for @localMatchQueueMoreActions.
+  ///
+  /// In en, this message translates to:
+  /// **'More queue actions'**
+  String get localMatchQueueMoreActions;
+
+  /// No description provided for @localMatchScoreDecrease.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease minimum match score'**
+  String get localMatchScoreDecrease;
+
+  /// No description provided for @localMatchScoreIncrease.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase minimum match score'**
+  String get localMatchScoreIncrease;
+
+  /// No description provided for @openLyricsClearSessionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear current session?'**
+  String get openLyricsClearSessionTitle;
+
+  /// No description provided for @openLyricsClearSessionMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This closes the current lyrics session. Unsaved changes will be lost.'**
+  String get openLyricsClearSessionMessage;
 }
 
 class _AppLocalizationsDelegate

@@ -131,11 +131,14 @@ final class AppFilePickerImpl implements AppFilePicker {
   const AppFilePickerImpl({
     MethodChannel? iosAudioFileChannel,
     MethodChannel? androidSearchFileChannel,
+    MethodChannel? androidSafContentChannel,
     AppFileDialog? fileDialog,
   }) : _iosAudioFileChannel =
            iosAudioFileChannel ?? _defaultIosAudioFileChannel,
        _androidSearchFileChannel =
            androidSearchFileChannel ?? _defaultAndroidSearchFileChannel,
+       _androidSafContentChannel =
+           androidSafContentChannel ?? _defaultAndroidSafContentChannel,
        _fileDialog = fileDialog ?? const AppFileDialogImpl();
 
   static const MethodChannel _defaultIosAudioFileChannel = MethodChannel(
@@ -144,9 +147,13 @@ final class AppFilePickerImpl implements AppFilePicker {
   static const MethodChannel _defaultAndroidSearchFileChannel = MethodChannel(
     'lddc/android_search_file',
   );
+  static const MethodChannel _defaultAndroidSafContentChannel = MethodChannel(
+    'lddc/android_saf_content',
+  );
 
   final MethodChannel _iosAudioFileChannel;
   final MethodChannel _androidSearchFileChannel;
+  final MethodChannel _androidSafContentChannel;
   final AppFileDialog _fileDialog;
 
   static bool get _isIosPlatform =>
@@ -255,11 +262,7 @@ final class AppFilePickerImpl implements AppFilePicker {
     final Map<Object?, Object?>? result = await _iosAudioFileChannel
         .invokeMapMethod<Object?, Object?>(
           'openAudioFileForWrite',
-          <String, Object?>{
-            'identifier': file.identifier,
-            'path': file.path,
-            'nameHint': file.fileDescriptorNameHint ?? file.name,
-          },
+          <String, Object?>{'identifier': file.identifier, 'path': file.path},
         );
     if (result == null || result.isEmpty) {
       throw StateError('iOS 打开音频写入 fd 失败：返回结果为空');
@@ -364,7 +367,16 @@ final class AppFilePickerImpl implements AppFilePicker {
       if (result == null || result.isEmpty) {
         return null;
       }
-      return PickedAudioFileHandle.fromAndroidMap(result);
+      final picked = PickedAudioFileHandle.fromAndroidMap(result);
+      // Activity 回调不能查询慢 provider；名称通过已有 SAF 后台队列补齐。
+      final name = await _androidSafContentChannel.invokeMethod<String>(
+        'queryDisplayName',
+        <String, Object?>{'uri': picked.identifier},
+      );
+      return PickedAudioFileHandle.fromAndroidMap(<Object?, Object?>{
+        'identifier': picked.identifier,
+        'name': name ?? picked.name,
+      });
     } on PlatformException catch (error) {
       if (error.code == 'cancelled') {
         return null;
@@ -409,13 +421,28 @@ final class AppFilePickerImpl implements AppFilePicker {
     try {
       // 原生返回 {uri, displayName}：uri 供后续读写，displayName 是系统在持有授权
       // 时查回的显示名（所在目录没有稳定 API 可查），界面直接展示它。
-      final Map<Object?, Object?>? result = await _androidSearchFileChannel
+      final Map<Object?, Object?>? selection = await _androidSearchFileChannel
           .invokeMapMethod<Object?, Object?>('saveTextFile', <String, Object?>{
             'fileName': fileName,
-            'bytes': bytes,
             'initialDirectory': initialDirectory,
             'mimeType': mimeType,
           });
+      final String? selectedUri = _normalizeInitialDirectory(
+        selection?['uri'] as String?,
+      );
+      if (selectedUri == null) {
+        return null;
+      }
+      // picker 回调只交付用户选定的 URI；实际 provider 写入经 SAF 串行后台队列执行。
+      final Map<Object?, Object?>? result = await _androidSafContentChannel
+          .invokeMapMethod<Object?, Object?>(
+            'writePickedDocument',
+            <String, Object?>{
+              'uri': selectedUri,
+              'bytes': bytes,
+              'fileName': fileName,
+            },
+          );
       final String? normalized = _normalizeInitialDirectory(
         result?['uri'] as String?,
       );

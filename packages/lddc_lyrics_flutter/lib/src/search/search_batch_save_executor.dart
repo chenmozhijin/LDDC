@@ -16,6 +16,7 @@ final class SearchBatchSaveExecutor {
   final LyricsSavePersistencePort _persistencePort;
 
   Future<SearchBatchSaveResult> execute({
+    required String saveFolder,
     required List<SongInfo> songs,
     required List<String> langs,
     required LyricsFormat lyricsFormat,
@@ -55,7 +56,10 @@ final class SearchBatchSaveExecutor {
       }
 
       try {
-        final Lyrics lyrics = await _lyricsApi.getLyrics(info: song);
+        final Lyrics lyrics = await _lyricsApi.getLyrics(
+          info: song,
+          cancellationToken: token.requestToken,
+        );
         if (token.isCancelled) {
           break;
         }
@@ -85,12 +89,13 @@ final class SearchBatchSaveExecutor {
           break;
         }
         final LyricsSaveOutcome outcome = await _persistencePort.saveText(
-          request: LyricsSaveRequest(
+          target: LyricsSavePlanner.planSearch(
+            folder: saveFolder,
             songInfo: song,
             lyricLangs: langs,
             lyricsFormat: lyricsFormat,
             fileNameFormat: options.fileNameFormat,
-          ),
+          ).target!,
           text: text,
         );
         // 保存端口一旦进入写入阶段可能已经持有文件句柄或 SAF fd，不能在
@@ -106,6 +111,9 @@ final class SearchBatchSaveExecutor {
             savePath: outcome.displayPath,
           ),
         );
+      } on RequestCancelledException {
+        // 取消不计作保存失败，也不启动下一首；底层共享请求只退出本作业的waiter。
+        break;
       } on LddcLyricsNotFoundException catch (error) {
         failedCount += 1;
         entries.add(

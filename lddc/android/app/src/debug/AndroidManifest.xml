@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <!-- Android 11+ 按包可见性过滤跨应用 provider。仅 Debug 测试需要发现这些夹具。 -->
+        <provider android:authorities="com.cmzj.lddc.test.platform.seed" />
+        <provider android:authorities="com.cmzj.lddc.test.platform.documents" />
+    </queries>
+</manifest>

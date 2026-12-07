@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc/src/features/local_match/application/local_match_page_state.dart';
 import 'package:lddc/src/features/local_match/presentation/local_match_notice_text.dart';
@@ -13,7 +14,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('zh'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: const SizedBox(),
       ),

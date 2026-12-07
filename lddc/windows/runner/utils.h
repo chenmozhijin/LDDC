@@ -15,6 +15,8 @@ bool AttachToParentConsole();
 // Takes a null-terminated wchar_t* encoded in UTF-16 and returns a std::string
 // encoded in UTF-8. Returns an empty std::string on failure.
 std::string Utf8FromUtf16(const wchar_t* utf16_string);
+// 外部载荷必须传显式 UTF-16 单元数，转换器不会越过该边界查找终止符。
+std::string Utf8FromUtf16(const wchar_t* utf16_string, size_t length);
 
 // Gets the command line arguments passed in as a std::vector<std::string>,
 // encoded in UTF-8. Returns an empty std::vector<std::string> on failure.

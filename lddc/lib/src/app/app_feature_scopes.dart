@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 
@@ -15,7 +15,7 @@ import '../features/batch_convert/application/batch_convert_input_picker.dart';
 import '../features/batch_convert/application/batch_convert_overwrite_summary.dart';
 import '../features/batch_convert/presentation/batch_convert_page.dart';
 import '../features/library_link_manager/application/library_link_manager_usecase.dart';
-import '../features/library_link_manager/presentation/library_link_manager_dependencies.dart';
+import '../features/library_link_manager/application/library_link_manager_dependencies.dart';
 import '../features/library_link_manager/presentation/library_link_manager_page.dart';
 import '../features/local_match/application/local_match_dependencies.dart';
 import '../features/local_match/application/local_match_input_picker.dart';
@@ -31,9 +31,9 @@ import '../features/search/presentation/search_page.dart';
 import '../features/settings/application/settings_page_dependencies.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../infra/storage/app_storage_paths.dart';
-import '../infra/storage/file_lyrics_save_persistence.dart';
 import '../platform/android/saf/android_saf_lyrics_save_persistence.dart';
 import 'bootstrap/app_providers.dart';
+import 'bootstrap/app_bootstrap.dart';
 import 'bootstrap/app_runtime_providers.dart';
 import 'shell/app_shell_providers.dart';
 import 'shell/app_shell_route.dart';
@@ -44,6 +44,7 @@ SearchWorkflowDependencies buildSearchWorkflowDependencies(WidgetRef ref) {
   final configRepository = ref.watch(configRepositoryProvider);
   final appCapability = ref.watch(appCapabilityProvider);
   return SearchWorkflowDependencies(
+    androidSafTreeOperations: ref.watch(androidSafTreeOperationsProvider),
     optionsResolver: () => configRepository.current.toSearchWorkflowOptions(),
     capabilities: appCapability.toSearchWorkflowCapabilities(),
     lyricsApi: lyricsApi,
@@ -54,21 +55,14 @@ SearchWorkflowDependencies buildSearchWorkflowDependencies(WidgetRef ref) {
     androidSafTreePort: treePort,
     batchSaveUseCase: SearchBatchSaveLyricsUseCase(
       lyricsApi: lyricsApi,
-      persistenceFactory: (String folder) =>
-          FileLyricsSavePersistence(folder: folder),
+      persistenceFactory: () => const FileLyricsSavePersistence(),
     ),
     androidSafBatchSaveUseCase: SearchAndroidSafBatchSaveLyricsUseCase(
       lyricsApi: lyricsApi,
-      persistenceFactory: (String treeUri) => AndroidSafLyricsSavePersistence(
-        treePort: treePort,
-        treeUri: treeUri,
-        // 搜索页批量保存的语义是"扁平写到用户选定的树根"，等价于 specify 且保存根=该树。
-        saveMode: LocalMatchSaveMode.specify,
-        saveTreeUri: treeUri,
-      ),
+      persistenceFactory: () =>
+          AndroidSafLyricsSavePersistence(treePort: treePort),
     ),
-    fileSavePersistenceFactory: (String folder) =>
-        FileLyricsSavePersistence(folder: folder),
+    fileSavePersistenceFactory: () => const FileLyricsSavePersistence(),
     autoFetchUseCase: ref.watch(autoFetchUseCaseProvider),
   );
 }
@@ -128,6 +122,9 @@ class AppLocalMatchPageScope extends ConsumerWidget {
       overrides: <Override>[
         localMatchDependenciesProvider.overrideWithValue(
           LocalMatchDependencies(
+            androidSafTreeOperations: ref.watch(
+              androidSafTreeOperationsProvider,
+            ),
             configRepository: ref.watch(configRepositoryProvider),
             capability: ref.watch(appCapabilityProvider),
             inputPicker: inputPicker,
@@ -141,16 +138,8 @@ class AppLocalMatchPageScope extends ConsumerWidget {
             pathOpener: ref.watch(appPathOpenerProvider),
             mediaGateway: mediaGateway,
             dragDropPort: ref.watch(dragDropPortProvider),
-            androidLyricsPersistenceFactory: (songTree, saveTree, saveMode) =>
-                AndroidSafLyricsSavePersistence(
-                  treePort: treePort,
-                  treeUri: songTree.uri,
-                  saveMode: saveMode,
-                  saveTreeUri: saveTree?.uri,
-                  // 树名缺失时保持为空：展示层用统一占位文案补齐，绝不回退成 URI。
-                  treeLabel: songTree.displayName ?? '',
-                  saveTreeLabel: saveTree?.displayName ?? '',
-                ),
+            androidLyricsPersistenceFactory: () =>
+                AndroidSafLyricsSavePersistence(treePort: treePort),
             openInSearch: (songInfo, preferredSources) async {
               ref.read(appShellRouteListenableProvider).value =
                   AppShellRoute.search;
@@ -244,6 +233,9 @@ class AppBatchConvertPageScope extends ConsumerWidget {
       overrides: <Override>[
         batchConvertDependenciesProvider.overrideWithValue(
           BatchConvertDependencies(
+            androidSafTreeOperations: ref.watch(
+              androidSafTreeOperationsProvider,
+            ),
             capability: ref.watch(appCapabilityProvider),
             configRepository: ref.watch(configRepositoryProvider),
             inputPicker: inputPicker,
@@ -382,14 +374,28 @@ class AppSettingsPageScope extends ConsumerWidget {
       overrides: <Override>[
         settingsPageDependenciesProvider.overrideWithValue(
           SettingsPageDependencies(
+            androidSafTreePort: ref.watch(androidSafTreePortProvider),
+            androidSafTreeOperations: ref.watch(
+              androidSafTreeOperationsProvider,
+            ),
             config: ref.watch(appConfigSnapshotProvider),
             capability: ref.watch(appCapabilityProvider),
             updateConfig: ref.read(configRepositoryProvider).update,
             pickDirectory: ({String? initialDirectory}) {
+              if (Platform.isMacOS) {
+                return AppBootstrap.pickDefaultSaveRootDirectory(
+                  initialDirectory: initialDirectory,
+                );
+              }
               return ref
                   .read(appFilePickerProvider)
                   .pickDirectory(initialDirectory: initialDirectory);
             },
+            defaultSaveRootAuthorizationRequired:
+                AppBootstrap.defaultSaveRootAuthorizationRequired,
+            activateSaveRootAccess: AppBootstrap.activateSaveRootAccess,
+            cancelPreparedSaveRootAccess:
+                AppBootstrap.cancelPreparedSaveRootAccess,
             openAssociationManager: () async {
               ref.read(appShellRouteListenableProvider).value =
                   AppShellRoute.associationManager;
@@ -420,7 +426,11 @@ class AppSettingsPageScope extends ConsumerWidget {
           ),
         ),
       ],
-      child: const SettingsPage(),
+      child: ValueListenableBuilder<AppShellRoute>(
+        valueListenable: ref.watch(appShellRouteListenableProvider),
+        builder: (context, route, _) =>
+            SettingsPage(isActive: route == AppShellRoute.settings),
+      ),
     );
   }
 }

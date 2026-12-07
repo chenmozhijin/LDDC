@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/i18n/i18n.dart';
 import '../../../../core/accessibility/app_action_semantics.dart';
@@ -89,6 +89,7 @@ class BatchConvertCompactControlsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Semantics(
+            identifier: AppSemanticsIdentifiers.batchToggleControls,
             button: true,
             expanded: expanded,
             label: l10n.batchConvertCompactControlsTitle,
@@ -234,6 +235,12 @@ class _OutputSettings extends StatelessWidget {
           l10n.batchConvertOutputSettingsTitle,
           style: Theme.of(context).textTheme.titleMedium,
         ),
+        if (view.hasRevokedPermission)
+          Text(
+            l10n.safPermissionRevoked,
+            key: const ValueKey('batch_convert_permission_revoked'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
         const SizedBox(height: 12),
         DropdownButtonFormField<LyricsFormat>(
           key: const ValueKey<String>('batch_convert_target_format'),

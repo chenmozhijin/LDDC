@@ -1,15 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc/src/core/library_link/library_link.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/features/library_link_manager/application/library_link_manager_usecase.dart';
 import 'package:lddc/src/features/library_link_manager/application/library_link_manager_page_controller.dart';
-import 'package:lddc/src/features/library_link_manager/presentation/library_link_manager_dependencies.dart';
+import 'package:lddc/src/features/library_link_manager/application/library_link_manager_dependencies.dart';
 import 'package:lddc/src/features/library_link_manager/presentation/library_link_manager_page.dart';
 import 'package:lddc/src/app/bootstrap/app_providers.dart';
 import 'package:lddc/src/platform/files/app_file_picker.dart';
@@ -145,11 +146,47 @@ void main() {
       tester,
       repository,
       locale: const Locale('en'),
-      textScaler: const TextScaler.linear(1.3),
+      textScaler: const TextScaler.linear(3),
     );
 
     expect(tester.takeException(), isNull);
     expect(find.text('Other Config 3'), findsOneWidget);
+  });
+
+  testWidgets('长俄文和非线性缩放使用行内最大缩放比', (WidgetTester tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    final _FakeLibraryLinkRepository
+    repository = _FakeLibraryLinkRepository(<LibraryLinkItem>[
+      _buildItem(
+        9,
+        songPath:
+            r'C:\Музыка\очень_длинный_исполнитель\длинный_альбом\диск_01\песня_001.mp3',
+        lyricsPath:
+            r'C:\Тексты\архив\2026\совпадения\очень_длинный_исполнитель\песня_001.lrc',
+        configSnapshot: const <String, Object?>{
+          'offset': 1200,
+          'langs': <String>['orig', 'ts', 'roma'],
+          'disable_auto_search': true,
+          'custom_mode': 'manual',
+          'prefer_source': 'kg',
+          'save_policy': 'overwrite',
+        },
+      ),
+    ]);
+    addTearDown(repository.dispose);
+
+    await _pumpPage(
+      tester,
+      repository,
+      locale: const Locale('ru'),
+      textScaler: const _NonlinearTestTextScaler(),
+    );
+
+    final ListView listView = tester.widget<ListView>(find.byType(ListView));
+    expect(listView.itemExtent, 296);
+    expect(find.text('Song 9'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('关联库使用紧凑固定行高且桌面滚动条可直接拖动', (WidgetTester tester) async {
@@ -345,6 +382,18 @@ bool _subtreeContainsTexts(Element element, List<String> texts) {
   return remaining.isEmpty;
 }
 
+final class _NonlinearTestTextScaler extends TextScaler {
+  const _NonlinearTestTextScaler();
+
+  @override
+  double scale(double fontSize) =>
+      fontSize <= 12 ? fontSize * 2 : fontSize * 1.5;
+
+  @override
+  @Deprecated('Only kept to satisfy TextScaler legacy API')
+  double get textScaleFactor => 1.5;
+}
+
 Future<void> _pumpPage(
   WidgetTester tester,
   _FakeLibraryLinkRepository repository, {
@@ -369,7 +418,7 @@ Future<void> _pumpPage(
       ],
       child: MaterialApp(
         locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: MediaQuery(
           data: MediaQueryData(textScaler: textScaler),

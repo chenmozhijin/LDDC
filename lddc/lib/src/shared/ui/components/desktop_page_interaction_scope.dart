@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 final class DesktopPageInteractionScope extends StatefulWidget {
@@ -43,6 +43,20 @@ final class _DesktopPageInteractionScopeState
     // primary focus。IndexedStack 已通过 Visibility.of 标出当前页，再叠加当前路由
     // 判断，既支持原生焦点，也不会触发隐藏页面或模态界面后的页面。
     if (!_acceptShortcuts) {
+      return KeyEventResult.ignored;
+    }
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    // 裸编辑键交给焦点树及输入法处理；明确的 Ctrl/Cmd/Alt 页面命令仍可优先响应。
+    final BuildContext? focusContext =
+        FocusManager.instance.primaryFocus?.context;
+    final bool editing =
+        focusContext != null &&
+        (focusContext.widget is EditableText ||
+            focusContext.findAncestorWidgetOfExactType<EditableText>() != null);
+    if (editing &&
+        !keyboard.isControlPressed &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isAltPressed) {
       return KeyEventResult.ignored;
     }
     for (final MapEntry<ShortcutActivator, VoidCallback> entry

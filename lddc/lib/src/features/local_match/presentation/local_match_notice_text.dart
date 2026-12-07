@@ -11,6 +11,7 @@ String localMatchNoticeText(BuildContext context, LocalMatchNotice notice) {
   final int failed = notice.failureCount ?? 0;
   final int skipped = notice.skippedCount ?? 0;
   return switch (notice.code) {
+    LocalMatchNoticeCode.safPermissionRevoked => l10n.safPermissionRevoked,
     LocalMatchNoticeCode.busyImportFiles =>
       l10n.localMatchNoticeBusyImportFiles,
     LocalMatchNoticeCode.selectedFilesUnavailable =>

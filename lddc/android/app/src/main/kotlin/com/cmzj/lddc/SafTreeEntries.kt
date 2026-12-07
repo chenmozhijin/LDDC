@@ -45,6 +45,16 @@ internal object SafTreeEntries {
         return segments[3].takeIf(String::isNotEmpty)
     }
 
+    /** 写入只接受树根或树内目录，选中子目录时不能退回授权树根。 */
+    fun saveRootDocumentId(segments: List<String>): String? {
+        if (segments.size != 2 && segments.size != 4) return null
+        if (segments[0] != PATH_TREE || segments[1].isEmpty()) return null
+        if (segments.any { it.contains('\u0000') }) return null
+        if (segments.size == 2) return segments[1]
+        if (segments[2] != PATH_DOCUMENT || segments[3].isEmpty()) return null
+        return segments[3]
+    }
+
     /** 目录判定同时接受标准与旧式目录 MIME。 */
     fun isDirectoryMime(mimeType: String?): Boolean {
         val normalized = mimeType?.trim()?.lowercase()
@@ -64,7 +74,7 @@ internal object SafTreeEntries {
     /**
      * 校验单个目录段能否安全地拼进授权树内部的路径。
      *
-     * 拒绝空段、`.`、`..` 以及包含 `/` 或 `\` 的段：这些值一旦进入目录创建或文档 id
+     * 拒绝空段、`.`、`..`、NUL 以及包含 `/` 或 `\` 的段：这些值一旦进入目录创建或文档 id
      * 拼接，就可能落到预期目录之外或产生歧义路径。上游只传"相对授权树的目录名"。
      */
     fun isSafeSegment(segment: String): Boolean {
@@ -72,7 +82,7 @@ internal object SafTreeEntries {
         if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") {
             return false
         }
-        return !trimmed.contains('/') && !trimmed.contains('\\')
+        return !trimmed.contains('/') && !trimmed.contains('\\') && !trimmed.contains('\u0000')
     }
 
     /**
@@ -89,7 +99,8 @@ internal object SafTreeEntries {
             if (!isSafeSegment(segment)) {
                 return null
             }
-            normalized.add(segment.trim())
+            // trim 只参与合法性判断，真实名字必须原样保留，否则预检与写入会指向不同目录。
+            normalized.add(segment)
         }
         return normalized
     }

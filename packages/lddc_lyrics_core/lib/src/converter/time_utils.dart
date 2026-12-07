@@ -26,7 +26,7 @@ String msToFormatTime(int ms) {
 
 /// 对齐Python版 `common/time.py::ms2roundedtime`（四舍五入到两位毫秒）。
 String msToRoundedTime(int ms) {
-  final int roundedTotalMs = ((ms / 10).round()) * 10;
+  final int roundedTotalMs = _roundedCentiseconds(ms) * 10;
   final TimeParts parts = getDivmodTime(roundedTotalMs);
   final int totalMinutes = parts.$1 * 60 + parts.$2;
   final int twoDigitMs = parts.$4 ~/ 10;
@@ -35,8 +35,7 @@ String msToRoundedTime(int ms) {
 
 /// 对齐Python版 `converter/ass.py::ms2ass_timestamp`。
 String msToAssTimestamp(int ms) {
-  final int safeMs = ms < 0 ? 0 : ms;
-  final int totalCentis = (safeMs / 10).round();
+  final int totalCentis = _roundedCentiseconds(ms);
   final int centis = totalCentis % 100;
   final int totalSeconds = totalCentis ~/ 100;
   final int hours = totalSeconds ~/ 3600;
@@ -44,6 +43,17 @@ String msToAssTimestamp(int ms) {
   final int minutes = remainder ~/ 60;
   final int seconds = remainder % 60;
   return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}.${centis.toString().padLeft(2, '0')}';
+}
+
+/// 只对厘秒导出使用 Python 的中点取偶规则，其他时间格式不受影响。
+int _roundedCentiseconds(int ms) {
+  final int safeMs = ms < 0 ? 0 : ms;
+  final int quotient = safeMs ~/ 10;
+  final int remainder = safeMs % 10;
+  // 整数避免浮点误差；先舍入总厘秒再拆时分秒，防止生成非法的 60 秒字段。
+  return remainder > 5 || (remainder == 5 && quotient.isOdd)
+      ? quotient + 1
+      : quotient;
 }
 
 /// 对齐Python版 `converter/srt.py::ms2srt_timestamp`。

@@ -675,10 +675,12 @@ def failures() -> list[str]:
         / "lddc/android/app/src/test/kotlin/com/cmzj/lddc/"
         "PickerPendingRequestRegistryTest.kt"
     ).read_text(encoding="utf-8")
+    # 前台检查使用 instrumentation 的目标包名，兼容 CI 和真机测试的不同应用 ID。
+    foreground_package_check = "device.currentPackageName == appPackage"
     for marker in (
         'By.res("android", "aerr_wait")',
-        "handledSystemAnr || device.hasObject(By.pkg(APP_PACKAGE))",
-        "device.currentPackageName == APP_PACKAGE",
+        "handledSystemAnr || device.hasObject(By.pkg(appPackage))",
+        foreground_package_check,
         "Until.gone(systemAnrWaitSelector)",
         '"hosted_system_anr"',
         '"documents_ui_failure"',
@@ -690,9 +692,7 @@ def failures() -> list[str]:
         if marker not in android_platform_test:
             problems.append(f"Android 前台状态机缺少严格 ANR/前台约束: {marker}")
     wait_button_index = android_platform_test.find("val waitButton =")
-    foreground_index = android_platform_test.find(
-        "device.currentPackageName == APP_PACKAGE"
-    )
+    foreground_index = android_platform_test.find(foreground_package_check)
     if (
         wait_button_index >= 0
         and foreground_index >= 0
@@ -710,7 +710,8 @@ def failures() -> list[str]:
     for marker in (
         'result.error("permission_denied"',
         'result.error("file_not_found"',
-        'result.error("fd_registry_conflict"',
+        '!ownedFileDescriptors.register(descriptor.fd) -> "fd_registry_conflict"',
+        'result.error(rejectedCode, "SAF 文件描述符未被接纳", null)',
         "ownedFileDescriptors.closeAll()",
     ):
         if marker not in android_fd_handler:
@@ -835,6 +836,8 @@ def failures() -> list[str]:
             problems.append(f"iOS 原生媒体读写场景缺少: {marker}")
     for marker in (
         "final class IOSOpenedAudioFileRegistry",
+        "enum IOSFileDescriptorArguments",
+        "Int32(exactly: integer)",
         "openedFiles.close(fileDescriptor: fileDescriptor)",
         "openedFiles.closeAll()",
         "fd_registry_conflict",
@@ -846,6 +849,7 @@ def failures() -> list[str]:
     for marker in (
         "testOpenedAudioFileRegistryClosesOwnedDescriptorsIdempotently",
         "testOpenedAudioFileRegistryCloseAllReleasesEveryDescriptor",
+        "testFileDescriptorArgumentsRequireAValidOwnedRange",
         "Darwin.fcntl",
         "testPendingExportStorePreservesUserFileNameAndCleansUniqueDirectory",
         "testPendingExportStoreRemovesStaleFilesAtNextLaunch",
@@ -1040,9 +1044,20 @@ def failures() -> list[str]:
         "LDDC_IT_WORKSPACE_ROOT",
         "LDDC_WINDOWS_NATIVE_SYNC_DIR",
         "Assert-PassingTrx",
+        "Get-NativeProcessSnapshot",
+        "Register-RunnerOwnedProcesses",
+        "Stop-RemainingRunnerProcesses",
+        '$payload.resources["final"]["childProcessCount"] = $FinalChildProcessCount',
     ):
         if required not in windows_runner:
             problems.append(f"Windows hybrid runner 缺少协同门禁: {required}")
+    for forbidden in (
+        '$payload.resources[$section]["childProcessCount"] = 0',
+        '$payload.resources["final"]["childProcessCount"] = 0',
+        'taskkill.exe /PID $process.Id /T /F',
+    ):
+        if forbidden in windows_runner:
+            problems.append(f"Windows hybrid runner 禁止写死进程资源或按名称清理: {forbidden}")
     for forbidden in ("$env:APPDATA =", "$env:LOCALAPPDATA =", "$env:TEMP ="):
         if forbidden in windows_runner:
             problems.append(f"Windows hybrid runner 禁止改写 Flutter 工具环境: {forbidden}")
@@ -1275,8 +1290,12 @@ def failures() -> list[str]:
         "ios-validation:",
         "experimental-web:",
         "run_android_ci_validation.sh",
+        "verify_android_release_artifacts.py",
+        "release_verify_tests|Test signature verifier with temporary keys|",
         "run_ios_platform_tests.ps1",
         "run_windows_platform_tests.ps1",
+        "test_windows_process_cleanup.ps1",
+        "process_cleanup_unit|Owned child process cleanup|",
         "run_macos_platform_tests.ps1",
         "run_desktop_process_e2e.ps1",
         "Snapshot Windows production application",

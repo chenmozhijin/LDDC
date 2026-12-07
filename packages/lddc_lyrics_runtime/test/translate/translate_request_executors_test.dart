@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -8,6 +10,66 @@ import 'package:test/test.dart';
 
 void main() {
   group('Translate Request Executors', () {
+    for (final (streaming, encoding) in [
+      (false, 'identity'),
+      (false, 'gzip'),
+      (false, 'deflate'),
+      (true, 'identity'),
+      (true, 'gzip'),
+    ]) {
+      test('翻译 IO 协商 gzip：${streaming ? '流式' : '普通'} $encoding', () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final requests = <(List<String>?, bool)>[];
+        server.listen((request) async {
+          final payload =
+              jsonDecode(await utf8.decoder.bind(request).join())
+                  as Map<String, Object?>;
+          requests.add((
+            request.headers[HttpHeaders.acceptEncodingHeader],
+            payload['stream'] == true,
+          ));
+          final text = streaming
+              ? '${_delta('01|译文')}data: [DONE]\n\n'
+              : '{"choices":[{"message":{"content":"01|译文"}}]}';
+          final bytes = utf8.encode(text);
+          if (encoding != 'identity') {
+            request.response.headers.set(
+              HttpHeaders.contentEncodingHeader,
+              encoding,
+            );
+          }
+          request.response.add(switch (encoding) {
+            'gzip' => gzip.encode(bytes),
+            'deflate' => zlib.encode(bytes),
+            _ => bytes,
+          });
+          await request.response.close();
+        });
+        final executor = OpenAiRequestExecutorImpl();
+        addTearDown(executor.close);
+        final result = executor.execute(
+          baseUrl: 'http://127.0.0.1:${server.port}/v1',
+          apiKey: 'fixture',
+          model: 'fixture',
+          profile: OpenAiProfile.custom,
+          prompt: 'fixture',
+          totalLines: 1,
+          onProgress: streaming ? (_) {} : null,
+        );
+
+        if (encoding == 'deflate') {
+          // 模拟服务端忽略协商头，确保不会以压缩数据返回译文。
+          await expectLater(result, throwsA(isA<LddcTranslateException>()));
+        } else {
+          expect(await result, '01|译文');
+        }
+        final (offeredEncodings, requestedStreaming) = requests.single;
+        expect(offeredEncodings, ['gzip']);
+        expect(requestedStreaming, streaming);
+      });
+    }
+
     test('close 释放底层 HTTP client', () async {
       final _FakeTranslateHttpClient bingClient = _FakeTranslateHttpClient();
       final _FakeTranslateHttpClient googleClient = _FakeTranslateHttpClient();
@@ -346,8 +408,125 @@ void main() {
       expect(bufferedCalls, 1);
       expect(progresses.last.isIndeterminate, isTrue);
     });
+
+    group('OpenAI SSE', () {
+      for (final (name, status, chunks, message) in [
+        ('未结束的协议行', 200, ['data: ', 'x' * 92, 'xx'], '事件超过大小限制'),
+        (
+          '多行事件',
+          200,
+          ['data: ${'x' * 48}\n', 'data: ${'x' * 48}\n'],
+          '事件超过大小限制',
+        ),
+        ('跨事件的译文尾行', 200, [_delta('01|aaaa'), _delta('bbbb')], '单行译文超过大小限制'),
+        (
+          '累计译文',
+          200,
+          [_delta('01|aaaaaa\n'), _delta('02|bbbbbb\n'), _delta('03|cccccc\n')],
+          '译文超过总大小限制',
+        ),
+        ('错误响应正文', 400, ['stream unsupported', 'x' * 96], '错误正文超过大小限制'),
+      ]) {
+        test('$name 超限立即取消上游', () async {
+          final cancelled = Completer<void>();
+          final progress = <OpenAiTranslationProgress>[];
+          final body = StreamController<List<int>>(
+            onCancel: cancelled.complete,
+          );
+          addTearDown(() => unawaited(body.close()));
+          // 正文留在打开状态。超限后应主动取消上游，不能等到服务器关流。
+          for (final chunk in chunks) {
+            body.add(utf8.encode(chunk));
+          }
+          final executor = OpenAiRequestExecutorImpl(
+            client: _streamClient(body.stream, status: status),
+            streamLimits: (event: 96, line: 10, output: 29),
+          );
+
+          await expectLater(
+            _runOpenAi(
+              executor,
+              progress.add,
+            ).timeout(const Duration(seconds: 2)),
+            throwsA(
+              isA<LddcTranslateException>().having(
+                (error) => error.toString(),
+                '错误',
+                contains(message),
+              ),
+            ),
+          );
+          expect(cancelled.isCompleted, isTrue);
+          expect(progress.any((item) => item.isIndeterminate), isFalse);
+        });
+      }
+
+      test('分段 UTF-8 和 CRLF 多行事件保留译文与进度', () async {
+        final bytes = utf8.encode(
+          ': 注释\r\ndata: {"choices":[\r\ndata: {"delta":{"content":"01|一"}}]}'
+          '\r\n\r\ndata: [DONE]\r\n\r\n',
+        );
+        final progress = <OpenAiTranslationProgress>[];
+        final executor = OpenAiRequestExecutorImpl(
+          client: _streamClient(
+            Stream<List<int>>.fromIterable(bytes.map((byte) => [byte])),
+          ),
+          streamLimits: (event: 96, line: 10, output: 29),
+        );
+
+        expect(await _runOpenAi(executor, progress.add), '01|一');
+        expect(progress.single.completedLines, 1);
+      });
+
+      test('进度回调的 UnsupportedError 原样抛出', () async {
+        final error = UnsupportedError('回调错误');
+        final executor = OpenAiRequestExecutorImpl(
+          client: _streamClient(
+            Stream<List<int>>.value(utf8.encode(_delta('01|一\n'))),
+          ),
+        );
+
+        await expectLater(
+          _runOpenAi(executor, (progress) {
+            if (!progress.isIndeterminate) {
+              throw error;
+            }
+          }),
+          throwsA(same(error)),
+        );
+      });
+    });
   });
 }
+
+String _delta(String content) =>
+    'data: {"choices":[{"delta":{"content":${jsonEncode(content)}}}]}\n\n';
+
+_FakeTranslateHttpClient _streamClient(
+  Stream<List<int>> stream, {
+  int status = 200,
+}) => _FakeTranslateHttpClient(
+  onPostStream:
+      ({
+        required uri,
+        required headers,
+        required body,
+        required timeout,
+      }) async => HttpTransportStreamResponse(statusCode: status, body: stream),
+);
+
+Future<String> _runOpenAi(
+  OpenAiRequestExecutorImpl executor,
+  OpenAiTranslationProgressCallback onProgress,
+) => executor.execute(
+  baseUrl: 'https://api.example.com/v1',
+  apiKey: 'sk',
+  model: 'm',
+  profile: OpenAiProfile.custom,
+  prompt: 'p',
+  totalLines: 3,
+  onProgress: onProgress,
+);
 
 TranslateHttpResponse _jsonResponse(Object? payload, {int statusCode = 200}) {
   return TranslateHttpResponse(

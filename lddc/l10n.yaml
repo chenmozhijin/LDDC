@@ -3,3 +3,7 @@ template-arb-file: app_en.arb
 output-localization-file: app_localizations.dart
 output-class: AppLocalizations
 nullable-getter: false
+header: |
+  // Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+  // 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+  // ignore_for_file: deprecated_member_use

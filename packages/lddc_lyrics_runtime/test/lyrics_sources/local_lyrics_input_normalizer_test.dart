@@ -86,7 +86,14 @@ void main() {
           data: Uint8List.fromList(utf8.encode('plain text')),
           path: 'demo.unknown',
         ),
-        throwsUnsupportedError,
+        // 不支持的外部文件属于可恢复的输入格式错误，并保留失败路径。
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException error) => error.source,
+            'source',
+            'demo.unknown',
+          ),
+        ),
       );
     });
   });

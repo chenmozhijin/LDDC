@@ -8,3 +8,8 @@ import 'cache_executor_stub.dart'
 Future<QueryExecutor> createCacheExecutor({String? databasePath}) {
   return createCacheExecutorImpl(databasePath: databasePath);
 }
+
+/// 仅在 SQLite 已确认缓存文件损坏后，替换宿主传入的缓存数据库。
+Future<QueryExecutor> replaceCorruptCacheExecutor({
+  required String databasePath,
+}) => replaceCorruptCacheExecutorImpl(databasePath: databasePath);

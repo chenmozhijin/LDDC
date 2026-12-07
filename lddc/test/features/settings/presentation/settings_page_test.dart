@@ -1,14 +1,18 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/app/app_feature_scopes.dart';
 import 'package:lddc/src/app/bootstrap/app_bootstrap.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc/src/features/settings/application/settings_page_models.dart';
+import 'package:lddc/src/features/settings/application/settings_page_dependencies.dart';
+import 'package:lddc/src/features/settings/presentation/settings_page.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 import 'package:lddc/src/features/settings/presentation/widgets/settings_data_helpers.dart';
 import 'package:lddc/src/features/settings/presentation/widgets/settings_section_components.dart';
 
@@ -71,6 +75,49 @@ void main() {
       AppColorScheme.values,
     );
     expect(descriptorValues(settingsLogLevelDescriptors), AppLogLevel.values);
+  });
+
+  testWidgets('macOS 默认保存目录失去授权时显示重新授权提示', (WidgetTester tester) async {
+    await _setViewport(tester, const Size(1280, 900));
+    final _TrackingConfigRepository repository = _TrackingConfigRepository(
+      ConfigDefaults.current,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          settingsPageDependenciesProvider.overrideWithValue(
+            SettingsPageDependencies(
+              androidSafTreePort: null,
+              androidSafTreeOperations: null,
+              config: repository.current,
+              capability: _desktopCapability(),
+              updateConfig: repository.update,
+              pickDirectory: ({String? initialDirectory}) async => null,
+              defaultSaveRootAuthorizationRequired: true,
+              openAssociationManager: () async {},
+              openLogDirectory: () async {},
+              clearCache: () async {},
+              logFailure:
+                  ({
+                    required String action,
+                    required Object error,
+                    required StackTrace stackTrace,
+                    required Map<String, Object?> fields,
+                  }) {},
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: SettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('无法访问默认保存目录'), findsOneWidget);
   });
 
   testWidgets('受控文本字段在聚焦编辑时不会被外部重建覆盖，失焦后提交', (WidgetTester tester) async {
@@ -185,8 +232,19 @@ void main() {
     expect(find.text('歌词来源'), findsOneWidget);
     expect(find.text('已播放颜色'), findsOneWidget);
     expect(find.text('未播放颜色'), findsOneWidget);
-    expect(find.byTooltip('拖动调整优先级'), findsWidgets);
-    expect(find.byTooltip('拖动调整顺序'), findsWidgets);
+    // SDK 的 byTooltip 仍识别旧 Material 类型；显式检查独立包 Tooltip 的提示。
+    expect(
+      find.byWidgetPredicate(
+        (Widget widget) => widget is Tooltip && widget.message == '拖动调整优先级',
+      ),
+      findsWidgets,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (Widget widget) => widget is Tooltip && widget.message == '拖动调整顺序',
+      ),
+      findsWidgets,
+    );
     await tester.tap(
       find.byKey(const ValueKey<String>('settings_anchor_tools')),
     );
@@ -332,8 +390,19 @@ void main() {
     expect(find.text('决定“聚合”搜索和本地匹配默认使用的歌词来源。'), findsOneWidget);
     expect(find.text('聚合搜索来源'), findsOneWidget);
     expect(find.textContaining('本地匹配默认沿用此列表'), findsOneWidget);
-    expect(find.byTooltip('拖动调整优先级'), findsNWidgets(4));
-    await tester.ensureVisible(find.byTooltip('拖动调整优先级').first);
+    expect(
+      find.byWidgetPredicate(
+        (Widget widget) => widget is Tooltip && widget.message == '拖动调整优先级',
+      ),
+      findsNWidgets(4),
+    );
+    await tester.ensureVisible(
+      find
+          .byWidgetPredicate(
+            (Widget widget) => widget is Tooltip && widget.message == '拖动调整优先级',
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
     final semantics = tester.ensureSemantics();
     await tester.pump();
@@ -577,6 +646,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('自定义'), findsWidgets);
     expect(find.text('DeepSeek'), findsOneWidget);
     expect(find.text('Kimi'), findsOneWidget);
     expect(
@@ -622,7 +692,7 @@ Widget _buildApp({double textScaleFactor = 1}) {
   return ProviderScope(
     child: MaterialApp(
       locale: const Locale('zh'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (BuildContext context, Widget? child) {
         return MediaQuery(

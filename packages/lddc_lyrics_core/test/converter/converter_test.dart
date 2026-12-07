@@ -6,6 +6,151 @@ import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('网易云 YRC 译文独立保存，导出整轨回退 tlyric', () {
+    final Lyrics lyrics = _parseFixtureDocument(<String, dynamic>{
+      'version': 1,
+      'info': <String, dynamic>{'source': 'NE'},
+      'tags': <String, dynamic>{},
+      'lyrics': <String, dynamic>{
+        'orig': <Object>[
+          <Object>[
+            1000,
+            1400,
+            <Object>[
+              <Object>[1030, 1400, '甲'],
+            ],
+          ],
+          <Object>[
+            2000,
+            2400,
+            <Object>[
+              <Object>[2000, 2400, '乙'],
+            ],
+          ],
+          <Object>[
+            2000,
+            2600,
+            <Object>[
+              <Object>[2000, 2600, '丙'],
+            ],
+          ],
+          <Object>[
+            3000,
+            3400,
+            <Object>[
+              <Object>[3000, 3400, '丁'],
+            ],
+          ],
+        ],
+        'orig_lrc': _timedRows(<(int, String)>[
+          (900, '甲'),
+          (1900, '乙'),
+          (2100, '丙'),
+          (2900, '丁'),
+        ]),
+        'ts': _timedRows(<(int, String)>[
+          (900, '旧甲'),
+          (1900, '旧乙'),
+          (2100, '旧丙'),
+          (2900, '旧丁'),
+        ]),
+        'ytlrc': _timedRows(<(int, String)>[
+          (1000, '新甲'),
+          (2000, '新乙'),
+          (2000, '新丙'),
+        ]),
+      },
+    });
+
+    String export(
+      Lyrics value, {
+      int offsetMs = 0,
+      LyricsFormat format = LyricsFormat.lineByLineLrc,
+    }) => convert2(
+      lyrics: value,
+      langs: <String>['orig', 'ts'],
+      lyricsFormat: format,
+      offsetMs: offsetMs,
+    );
+
+    final String originalJson = convert2(
+      lyrics: lyrics,
+      lyricsFormat: LyricsFormat.json,
+    );
+    for (final LyricsFormat format in <LyricsFormat>[
+      LyricsFormat.lineByLineLrc,
+      LyricsFormat.srt,
+      LyricsFormat.ass,
+    ]) {
+      final String result = export(lyrics, format: format);
+      expect(result, contains('新甲'));
+      expect(result, contains('新乙'));
+      expect(result, contains('新丙'));
+      expect(result, contains('丁'));
+      expect(result, isNot(contains('旧')));
+    }
+    final String shifted = export(lyrics, offsetMs: -2200);
+    expect(shifted.indexOf('新甲'), lessThan(shifted.indexOf('新乙')));
+    expect(shifted.indexOf('新乙'), lessThan(shifted.indexOf('新丙')));
+    expect(shifted, isNot(contains('旧')));
+
+    final Lyrics onlyYtlrc = lyrics.copyWith(
+      data: <String, LyricsData>{...lyrics.data}..remove('ts'),
+    );
+    expect(LyricsLanguageRegistry.resolveDataKey(onlyYtlrc, 'ts'), 'ytlrc');
+    expect(export(onlyYtlrc), contains('新甲'));
+    expect(export(onlyYtlrc), isNot(contains('旧丁')));
+    final Lyrics generated = lyrics.copyWith(
+      data: <String, LyricsData>{...lyrics.data, 'LDDC_ts': lyrics.data['ts']!},
+    );
+    expect(export(generated), contains('旧甲'));
+    expect(export(generated), isNot(contains('新甲')));
+    final Lyrics mismatched = lyrics.copyWith(
+      data: <String, LyricsData>{
+        ...lyrics.data,
+        'ytlrc': lyrics.data['ytlrc']!.take(2).toList(),
+      },
+    );
+    expect(export(mismatched), contains('新甲'));
+    expect(export(mismatched), isNot(contains('旧')));
+    expect(export(mismatched), isNot(contains('新乙')));
+    for (final LyricsData ytlrc in <LyricsData>[
+      <LyricsLine>[],
+      <LyricsLine>[
+        LyricsLine(
+          startMs: 1500,
+          endMs: null,
+          words: const <LyricsWord>[
+            LyricsWord(startMs: 1500, endMs: null, text: '新译文'),
+          ],
+        ),
+      ],
+    ]) {
+      final Lyrics fallback = lyrics.copyWith(
+        data: <String, LyricsData>{...lyrics.data, 'ytlrc': ytlrc},
+      );
+      final String result = export(fallback, offsetMs: -4000);
+      expect(result, contains('旧甲'));
+      expect(result, contains('旧丁'));
+      expect(result, isNot(contains('新')));
+    }
+    final Lyrics legacy = lyrics.copyWith(
+      data: <String, LyricsData>{...lyrics.data}..remove('ytlrc'),
+    );
+    expect(export(legacy), contains('旧甲'));
+    expect(export(legacy), isNot(contains('新甲')));
+    expect(
+      convert2(lyrics: lyrics, lyricsFormat: LyricsFormat.json),
+      originalJson,
+    );
+    expect(
+      _lyricsShape(
+        _parseFixtureDocument(jsonDecode(originalJson) as Map<String, dynamic>),
+      ),
+      _lyricsShape(lyrics),
+    );
+  });
+
   final List<Map<String, dynamic>> sanitizedCases =
       ((jsonDecode(
                     File(
@@ -540,6 +685,17 @@ Lyrics _buildSingleLineLyrics({
     },
   );
 }
+
+List<Object> _timedRows(List<(int, String)> rows) => <Object>[
+  for (final (int time, String text) in rows)
+    <Object?>[
+      time,
+      null,
+      <Object>[
+        <Object?>[time, null, text],
+      ],
+    ],
+];
 
 Lyrics _parseFixtureDocument(Map<String, dynamic> document) {
   final ParsedLyricsPayload payload = const LyricsParserEngine().parse(

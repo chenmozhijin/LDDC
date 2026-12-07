@@ -135,7 +135,8 @@ bool desktopFloatingSessionEquals(
       left.hasStaticDisplay == right.hasStaticDisplay &&
       left.refreshRate == right.refreshRate &&
       desktopWindowActionEquals(left.actions, right.actions) &&
-      desktopInfoBadgeEquals(left.infoBadge, right.infoBadge);
+      desktopInfoBadgeEquals(left.infoBadge, right.infoBadge) &&
+      left.appConfiguration == right.appConfiguration;
 }
 
 bool desktopFloatingAnchorEquals(

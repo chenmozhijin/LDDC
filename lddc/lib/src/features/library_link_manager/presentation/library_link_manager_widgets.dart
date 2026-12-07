@@ -1,11 +1,29 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/i18n/i18n.dart';
 import '../../../core/library_link/library_link.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import '../../../shared/ui/components/adaptive_path_text.dart';
+
+/// 用列表行内使用的字号中最大缩放比，统一计算虚拟列表 extent 和配置 chip 高度。
+/// 非线性 TextScaler 下单独读取 16px 比例会低估较小文字实际被放大的高度。
+double libraryLinkManagerTextScaleFactor(BuildContext context) {
+  final TextScaler scaler = MediaQuery.textScalerOf(context);
+  final TextTheme textTheme = Theme.of(context).textTheme;
+  final List<double> fontSizes = <double>[
+    textTheme.titleMedium?.fontSize ?? 16,
+    textTheme.bodySmall?.fontSize ?? 12,
+    textTheme.labelLarge?.fontSize ?? 14,
+  ];
+  double largestRatio = 1;
+  for (final double fontSize in fontSizes) {
+    largestRatio = math.max(largestRatio, scaler.scale(fontSize) / fontSize);
+  }
+  return largestRatio;
+}
 
 /// 关联库单行卡片。
 ///
@@ -19,12 +37,14 @@ class LibraryLinkItemCard extends StatelessWidget {
     required this.selected,
     required this.durationText,
     required this.onSelectedChanged,
+    required this.textScaleFactor,
   });
 
   final LibraryLinkItem item;
   final bool selected;
   final String durationText;
   final ValueChanged<bool?> onSelectedChanged;
+  final double textScaleFactor;
 
   @override
   Widget build(BuildContext context) {
@@ -100,7 +120,8 @@ class LibraryLinkItemCard extends StatelessWidget {
                         Flexible(
                           flex: 2,
                           child: SizedBox(
-                            height: 40,
+                            // 配置区也随文字缩放，否则行变高后chip文字仍被40dp裁切。
+                            height: 40 * textScaleFactor,
                             // 配置项保持单行并允许横向浏览，避免数量或窗口宽度
                             // 改变卡片高度，从而维持虚拟列表稳定且紧凑的行高。
                             child: SingleChildScrollView(
@@ -225,21 +246,32 @@ class _PathSummaryLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(label, style: theme.textTheme.labelMedium),
-        const SizedBox(width: 8),
-        Expanded(
-          child: AdaptivePathText(
-            fullPath: fullPath,
-            emptyText: emptyText,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          // 标签也受可用宽度约束，大字号下不能挤掉路径并向右溢出。
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.45),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium,
             ),
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: AdaptivePathText(
+              fullPath: fullPath,
+              emptyText: emptyText,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -10,6 +10,7 @@ abstract final class SearchTableStatusMessageCode {
   static const String searching = 'search.table.loading.searching';
   static const String fetchingSongList = 'search.table.loading.songList';
   static const String noResults = 'search.table.empty.noResults';
+  static const String searchStopped = 'search.table.empty.searchStopped';
   static const String emptyList = 'search.table.empty.list';
   static const String unsupportedSearchType =
       'search.table.error.unsupportedSearchType';

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
 import json
 import posixpath
@@ -146,29 +147,151 @@ def percentage(hit: int, total: int) -> float:
 
 
 def parse_diff(path: Path) -> dict[str, dict[int, str]]:
+    diff_text = path.read_text(encoding="utf-8")
     changed: dict[str, dict[int, str]] = {}
     current_path: str | None = None
     next_line: int | None = None
-    hunk_pattern = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        if raw_line.startswith("+++ "):
-            candidate = raw_line[4:].strip()
-            current_path = None if candidate == "/dev/null" else normalize_path(candidate.removeprefix("b/"))
+    old_remaining = 0
+    new_remaining = 0
+    file_count = 0
+    has_old_path = False
+    has_new_path = False
+    has_hunk = False
+    has_metadata = False
+    in_binary_patch = False
+    hunk_pattern = re.compile(
+        r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@"
+    )
+
+    def finish_hunk() -> None:
+        if old_remaining != 0 or new_remaining != 0:
+            raise ValueError("改动 diff 的 hunk 行数与头部不一致")
+
+    def finish_file() -> None:
+        finish_hunk()
+        if not (has_old_path and has_new_path) and not has_metadata:
+            raise ValueError("改动 diff 的文件段缺少有效路径或文件元数据")
+        if has_old_path != has_new_path:
+            raise ValueError("改动 diff 的旧路径和新路径不完整")
+        if has_old_path and not has_hunk and not has_metadata:
+            raise ValueError("改动 diff 的文件路径后没有内容 hunk")
+
+    for raw_line in diff_text.splitlines():
+        if raw_line.startswith("diff --git "):
+            if file_count:
+                finish_file()
+            file_count += 1
+            current_path = None
+            next_line = None
+            old_remaining = 0
+            new_remaining = 0
+            has_old_path = False
+            has_new_path = False
+            has_hunk = False
+            has_metadata = False
+            in_binary_patch = False
+            continue
+
+        if file_count == 0:
+            if raw_line.strip():
+                raise ValueError("改动 diff 不含 git 文件段")
+            continue
+
+        if raw_line.startswith(("--- ", "+++ ")):
+            finish_hunk()
+            if raw_line.startswith("--- "):
+                if has_old_path or has_new_path:
+                    raise ValueError("改动 diff 的旧路径重复或顺序错误")
+                has_old_path = True
+            else:
+                if not has_old_path or has_new_path:
+                    raise ValueError("改动 diff 的新路径重复或顺序错误")
+                has_new_path = True
+                candidate = raw_line[4:].strip()
+                if candidate.startswith('"'):
+                    try:
+                        candidate = ast.literal_eval(candidate)
+                    except (SyntaxError, ValueError) as error:
+                        raise ValueError("改动 diff 的新路径转义无效") from error
+                current_path = (
+                    None
+                    if candidate == "/dev/null"
+                    else normalize_path(candidate.removeprefix("b/"))
+                )
             next_line = None
             continue
+
         match = hunk_pattern.match(raw_line)
         if match:
-            next_line = int(match.group(1))
+            finish_hunk()
+            if not (has_old_path and has_new_path):
+                raise ValueError("改动 diff 的 hunk 前缺少完整文件路径")
+            next_line = int(match.group(3))
+            old_remaining = int(match.group(2) or 1)
+            new_remaining = int(match.group(4) or 1)
+            has_hunk = True
+            in_binary_patch = False
             continue
-        if current_path is None or next_line is None:
+
+        if raw_line.startswith("\\ No newline at end of file"):
+            if next_line is None:
+                raise ValueError("改动 diff 的换行标记不属于 hunk")
             continue
+
+        if raw_line.startswith("Binary files ") or raw_line == "GIT binary patch":
+            finish_hunk()
+            has_metadata = True
+            in_binary_patch = raw_line == "GIT binary patch"
+            next_line = None
+            continue
+
+        if raw_line.startswith(
+            (
+                "index ",
+                "old mode ",
+                "new mode ",
+                "new file mode ",
+                "deleted file mode ",
+                "similarity index ",
+                "dissimilarity index ",
+                "rename from ",
+                "rename to ",
+                "copy from ",
+                "copy to ",
+                "literal ",
+                "delta ",
+            )
+        ):
+            has_metadata = True
+            continue
+
+        if in_binary_patch:
+            continue
+
         if raw_line.startswith("+") and not raw_line.startswith("+++"):
-            changed.setdefault(current_path, {})[next_line] = raw_line[1:]
+            if next_line is None or new_remaining <= 0:
+                raise ValueError("改动 diff 的新增行不属于有效 hunk")
+            if current_path is not None:
+                changed.setdefault(current_path, {})[next_line] = raw_line[1:]
             next_line += 1
+            new_remaining -= 1
         elif raw_line.startswith("-") and not raw_line.startswith("---"):
-            continue
-        elif not raw_line.startswith("\\"):
+            if next_line is None or old_remaining <= 0:
+                raise ValueError("改动 diff 的删除行不属于有效 hunk")
+            old_remaining -= 1
+        elif raw_line.startswith(" "):
+            if next_line is None or old_remaining <= 0 or new_remaining <= 0:
+                raise ValueError("改动 diff 的上下文行不属于有效 hunk")
             next_line += 1
+            old_remaining -= 1
+            new_remaining -= 1
+        elif raw_line.strip():
+            raise ValueError(f"改动 diff 包含无法识别的行: {raw_line[:80]}")
+
+    if file_count:
+        finish_file()
+    elif diff_text.strip():
+        raise ValueError("改动 diff 不含 git 文件段")
     return changed
 
 
@@ -255,34 +378,48 @@ def main() -> int:
         suffix = "" if len(missing_sources) <= 20 else f" 等 {len(missing_sources)} 个文件"
         failures.append(f"生产源码没有进入 LCOV: {preview}{suffix}")
 
-    if args.diff is not None and args.diff.is_file():
-        changed = parse_diff(args.diff)
-        changed_total = 0
-        changed_hit = 0
-        missing_files: list[str] = []
-        for source_path, lines in changed.items():
-            if not source_path.endswith(".dart") or "/lib/" not in f"/{source_path}":
-                continue
-            if is_generated(source_path):
-                continue
-            item = coverage.get(source_path)
-            if item is None:
-                if any(looks_executable(content) for content in lines.values()):
-                    missing_files.append(source_path)
-                continue
-            for line_number in lines:
-                if line_number not in item.lines:
-                    continue
-                changed_total += 1
-                changed_hit += item.lines[line_number] > 0
-        changed_rate = percentage(changed_hit, changed_total)
-        print(f"changed line coverage: {changed_hit}/{changed_total} ({changed_rate:.2f}%)")
-        if missing_files:
-            failures.append("改动的生产文件完全没有覆盖记录: " + ", ".join(sorted(missing_files)))
-        if changed_total > 0 and changed_rate < minimum_changed_line:
-            failures.append(
-                f"改动行覆盖率 {changed_rate:.2f}% 低于 {minimum_changed_line:.2f}%"
-            )
+    if args.diff is not None:
+        if not args.diff.is_file():
+            failures.append(f"改动覆盖率输入不存在: {args.diff}")
+        else:
+            try:
+                changed = parse_diff(args.diff)
+            except (UnicodeDecodeError, ValueError) as error:
+                failures.append(f"改动覆盖率 diff 格式无效: {error}")
+            else:
+                changed_total = 0
+                changed_hit = 0
+                missing_files: list[str] = []
+                for source_path, lines in changed.items():
+                    if not source_path.endswith(".dart") or "/lib/" not in f"/{source_path}":
+                        continue
+                    if is_generated(source_path):
+                        continue
+                    item = coverage.get(source_path)
+                    if item is None:
+                        if any(looks_executable(content) for content in lines.values()):
+                            missing_files.append(source_path)
+                        continue
+                    for line_number in lines:
+                        if line_number not in item.lines:
+                            continue
+                        changed_total += 1
+                        changed_hit += item.lines[line_number] > 0
+                changed_rate = percentage(changed_hit, changed_total)
+                print(
+                    f"changed line coverage: {changed_hit}/{changed_total} "
+                    f"({changed_rate:.2f}%)"
+                )
+                if missing_files:
+                    failures.append(
+                        "改动的生产文件完全没有覆盖记录: "
+                        + ", ".join(sorted(missing_files))
+                    )
+                if changed_total > 0 and changed_rate < minimum_changed_line:
+                    failures.append(
+                        f"改动行覆盖率 {changed_rate:.2f}% "
+                        f"低于 {minimum_changed_line:.2f}%"
+                    )
 
     if failures:
         for failure in failures:

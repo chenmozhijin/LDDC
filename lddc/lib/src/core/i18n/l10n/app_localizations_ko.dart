@@ -1,3 +1,7 @@
+// Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+// 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 import 'app_localizations.dart';
@@ -7,6 +11,51 @@ import 'app_localizations.dart';
 /// The translations for Korean (`ko`).
 class AppLocalizationsKo extends AppLocalizations {
   AppLocalizationsKo([String locale = 'ko']) : super(locale);
+
+  @override
+  String get settingsSafPermissionsTitle => '폴더 접근 권한';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'LDDC가 기본 저장 폴더에 접근할 수 없습니다. 폴더 선택기를 사용해 다시 허용해 주세요.';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      '저장 폴더 권한을 저장하지 못했습니다. 폴더 선택기로 다시 선택해 주세요.';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      '권한을 해제하면 이 폴더를 사용하는 작업이 중지됩니다. 다시 사용하려면 폴더를 다시 선택하세요.';
+
+  @override
+  String get settingsSafPermissionsRefresh => '권한 새로고침';
+
+  @override
+  String get settingsSafPermissionsEmpty => '저장된 폴더 접근 권한이 없습니다.';
+
+  @override
+  String get settingsSafPermissionsLoadFailed => '권한을 불러올 수 없습니다. 다시 시도하세요.';
+
+  @override
+  String get settingsSafPermissionsRelease => '권한 해제';
+
+  @override
+  String get settingsSafPermissionsReleasing => '관련 작업을 중지하고 권한을 해제하는 중…';
+
+  @override
+  String get settingsSafPermissionsReleased => '폴더 접근 권한이 해제되었습니다';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed => '권한을 해제할 수 없습니다. 다시 시도하세요.';
+
+  @override
+  String get safPermissionRevoked => '폴더 접근 권한이 유효하지 않습니다. 해당 폴더를 다시 선택하세요.';
+
+  @override
+  String get safPermissionRead => '읽기';
+
+  @override
+  String get safPermissionWrite => '쓰기';
 
   @override
   String get commonSelectedFolder => '선택한 폴더';
@@ -25,6 +74,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get commonFailed => '실패한';
+
+  @override
+  String get commonCustom => '사용자 지정';
 
   @override
   String get commonSkipped => '건너뛰었습니다.';
@@ -100,7 +152,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String commonDropFailed(String detail) {
-    return '삭제 실패: $detail';
+    return '드래그 앤 드롭 처리 실패: $detail';
   }
 
   @override
@@ -937,6 +989,31 @@ class AppLocalizationsKo extends AppLocalizations {
   String get batchConvertPageErrorFallback => '일괄 변환 페이지에 오류가 발생했습니다.';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return '파일을 가져오지 못했습니다: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return '폴더를 선택하지 못했습니다: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return '선택한 폴더를 가져오지 못했습니다: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return '폴더를 스캔하지 못했습니다: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return '폴더 스캔에 실패했습니다: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => '다시 가져오기';
 
   @override
@@ -1201,6 +1278,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get searchTableStatusNoResults => '일치하는 결과가 없습니다';
+
+  @override
+  String get searchTableStatusStopped => '검색이 중지되었습니다. 현재 키워드로 다시 검색해 주세요.';
 
   @override
   String get searchTableStatusEmptyList => '목록이 비어 있습니다.';
@@ -2352,10 +2432,52 @@ class AppLocalizationsKo extends AppLocalizations {
   String get desktopWindowInfoInstrumental => '조격';
 
   @override
+  String get desktopLyricsAutoFetching => '가사를 자동으로 가져오는 중...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText =>
+      '자동으로 가져온 가사가 일반 텍스트라 표시할 수 없습니다.';
+
+  @override
+  String get desktopLyricsInstrumental => '기악곡';
+
+  @override
+  String get desktopLyricsMissingSongInfo =>
+      '제목이나 파일 이름을 찾을 수 없어 가사를 자동으로 가져올 수 없습니다.';
+
+  @override
   String get desktopWindowControlConnectionLost =>
       '플레이어 연결이 끊어졌습니다. 작업이 수행되지 않았습니다.';
 
   @override
   String get desktopWindowClientDisconnected =>
       '플레이어 연결이 끊어졌습니다. 데스크톱 가사가 닫혔습니다.';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed => '가져온 가사를 자동으로 저장하지 못했습니다.';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed => '곡의 가사 연결 설정을 업데이트하지 못했습니다.';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip => '가사 오프셋을 100ms 줄이기';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip => '가사 오프셋을 100ms 늘리기';
+
+  @override
+  String get localMatchQueueMoreActions => '대기열 추가 작업';
+
+  @override
+  String get localMatchScoreDecrease => '최소 매칭 점수 낮추기';
+
+  @override
+  String get localMatchScoreIncrease => '최소 매칭 점수 높이기';
+
+  @override
+  String get openLyricsClearSessionTitle => '현재 세션을 비우시겠습니까?';
+
+  @override
+  String get openLyricsClearSessionMessage =>
+      '현재 가사 세션을 닫습니다. 저장하지 않은 변경 사항은 사라집니다.';
 }

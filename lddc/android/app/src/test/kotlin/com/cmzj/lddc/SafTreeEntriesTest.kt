@@ -28,7 +28,7 @@ class SafTreeEntriesTest {
 
     @Test
     fun childDocumentsUriStillResolvesChildDocumentId() {
-        // …/document/<childDocId>/children 形态不会传给 listChildrenPage，即使传入也不能
+        // …/document/<childDocId>/children 形态不会传给 openDirectory，即使传入也不能
         // 误判成树根。
         assertEquals(
             "primary:Music/Album",
@@ -73,6 +73,7 @@ class SafTreeEntriesTest {
         assertFalse(SafTreeEntries.isSafeSegment(".."))
         assertFalse(SafTreeEntries.isSafeSegment("a/b"))
         assertFalse(SafTreeEntries.isSafeSegment("a\\b"))
+        assertFalse(SafTreeEntries.isSafeSegment("Album\u0000other"))
     }
 
     @Test
@@ -85,7 +86,7 @@ class SafTreeEntriesTest {
             SafTreeEntries.normalizeSegments(listOf("Album", "Disc 1")),
         )
         assertEquals(
-            listOf("Album"),
+            listOf(" Album "),
             SafTreeEntries.normalizeSegments(listOf(" Album ")),
         )
         // 任一段非法即整体失败：调用方必须报错，而不是"尽力猜测"写到树外。

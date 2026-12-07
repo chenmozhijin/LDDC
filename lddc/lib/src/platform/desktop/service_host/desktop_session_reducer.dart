@@ -1,8 +1,12 @@
+import 'dart:ui' show Locale, PlatformDispatcher;
+
 import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import '../../../core/config/config.dart';
+import '../../../core/i18n/i18n.dart';
+import '../../../core/i18n/l10n/app_localizations.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 import '../../../core/library_link/library_link.dart';
 import '../ipc/desktop_ipc.dart';
@@ -37,6 +41,9 @@ final class DesktopSessionReducerConfig {
     this.showFurigana = true,
     this.refreshRate = -1,
     this.windowRect,
+    this.appLocaleTag,
+    this.appThemeMode = 'auto',
+    this.appConfigurationRevision = 0,
     this.autoFetchMessage = '自动获取歌词中...',
     this.autoFetchPlainTextMessage = '自动获取的歌词为纯文本，无法显示',
     this.instrumentalMessage = '纯音乐，请欣赏',
@@ -58,6 +65,10 @@ final class DesktopSessionReducerConfig {
   final bool showFurigana;
   final int refreshRate;
   final WindowRect? windowRect;
+  final String? appLocaleTag;
+  final String appThemeMode;
+  // 单调 revision 让子窗口丢弃跨 engine 乱序到达的旧语言/主题投影。
+  final int appConfigurationRevision;
   final String autoFetchMessage;
   final String autoFetchPlainTextMessage;
   final String instrumentalMessage;
@@ -76,6 +87,9 @@ final class DesktopSessionReducerConfig {
       showFurigana: showFurigana,
       refreshRate: refreshRate,
       windowRect: windowRect,
+      appLocaleTag: appLocaleTag,
+      appThemeMode: appThemeMode,
+      appConfigurationRevision: appConfigurationRevision,
       autoFetchMessage: autoFetchMessage,
       autoFetchPlainTextMessage: autoFetchPlainTextMessage,
       instrumentalMessage: instrumentalMessage,
@@ -84,6 +98,10 @@ final class DesktopSessionReducerConfig {
   }
 
   factory DesktopSessionReducerConfig.fromAppConfig(AppConfig config) {
+    final Locale locale = resolveSupportedAppLocale(
+      config.app.language.explicitLocale ?? PlatformDispatcher.instance.locale,
+    );
+    final AppLocalizations l10n = lookupAppLocalizations(locale);
     final List<Source> sources = <Source>[];
     for (final String raw in config.desktop.sources) {
       try {
@@ -111,6 +129,37 @@ final class DesktopSessionReducerConfig {
       showFurigana: config.desktop.showFurigana,
       refreshRate: config.desktop.refreshRate,
       windowRect: config.desktop.windowRect,
+      appLocaleTag: config.app.language == AppLanguage.auto
+          ? null
+          : config.app.language.value,
+      appThemeMode: config.app.colorScheme.value,
+      autoFetchMessage: l10n.desktopLyricsAutoFetching,
+      autoFetchPlainTextMessage: l10n.desktopLyricsAutoFetchPlainText,
+      instrumentalMessage: l10n.desktopLyricsInstrumental,
+      missingSongInfoMessage: l10n.desktopLyricsMissingSongInfo,
+    );
+  }
+
+  DesktopSessionReducerConfig _copyWithAppConfigurationRevision(int revision) {
+    return DesktopSessionReducerConfig(
+      defaultLangs: defaultLangs,
+      playedColors: playedColors,
+      unplayedColors: unplayedColors,
+      langOrder: langOrder,
+      autoFetchSources: autoFetchSources,
+      fontFamily: fontFamily,
+      fontSize: fontSize,
+      panelFontSize: panelFontSize,
+      showFurigana: showFurigana,
+      refreshRate: refreshRate,
+      windowRect: windowRect,
+      appLocaleTag: appLocaleTag,
+      appThemeMode: appThemeMode,
+      appConfigurationRevision: revision,
+      autoFetchMessage: autoFetchMessage,
+      autoFetchPlainTextMessage: autoFetchPlainTextMessage,
+      instrumentalMessage: instrumentalMessage,
+      missingSongInfoMessage: missingSongInfoMessage,
     );
   }
 }
@@ -130,6 +179,9 @@ final class DesktopSessionReducerConfigDiff {
     required this.panelFontSizeChanged,
     required this.showFuriganaChanged,
     required this.refreshRateChanged,
+    required this.appLocaleChanged,
+    required this.appThemeModeChanged,
+    required this.staticDisplayMessagesChanged,
   });
 
   final DesktopSessionReducerConfig previous;
@@ -144,6 +196,9 @@ final class DesktopSessionReducerConfigDiff {
   final bool panelFontSizeChanged;
   final bool showFuriganaChanged;
   final bool refreshRateChanged;
+  final bool appLocaleChanged;
+  final bool appThemeModeChanged;
+  final bool staticDisplayMessagesChanged;
 
   bool get hasAnyChange =>
       defaultLangsChanged ||
@@ -155,18 +210,16 @@ final class DesktopSessionReducerConfigDiff {
       fontSizeChanged ||
       panelFontSizeChanged ||
       showFuriganaChanged ||
-      refreshRateChanged;
+      refreshRateChanged ||
+      staticDisplayMessagesChanged ||
+      affectsSubWindowAppConfiguration;
+  bool get affectsSubWindowAppConfiguration =>
+      appLocaleChanged || appThemeModeChanged;
 
   bool get affectsSelectorContext => defaultLangsChanged || langOrderChanged;
 
   bool get affectsLyricsLayout =>
       defaultLangsChanged || langOrderChanged || showFuriganaChanged;
-
-  bool get affectsFloatingPaint =>
-      playedColorsChanged ||
-      unplayedColorsChanged ||
-      fontFamilyChanged ||
-      fontSizeChanged;
 
   bool get affectsPanelSnapshot =>
       playedColorsChanged ||
@@ -174,7 +227,8 @@ final class DesktopSessionReducerConfigDiff {
       fontFamilyChanged ||
       panelFontSizeChanged ||
       showFuriganaChanged ||
-      refreshRateChanged;
+      refreshRateChanged ||
+      affectsSubWindowAppConfiguration;
 
   factory DesktopSessionReducerConfigDiff.between({
     required DesktopSessionReducerConfig previous,
@@ -205,6 +259,14 @@ final class DesktopSessionReducerConfigDiff {
       panelFontSizeChanged: previous.panelFontSize != current.panelFontSize,
       showFuriganaChanged: previous.showFurigana != current.showFurigana,
       refreshRateChanged: previous.refreshRate != current.refreshRate,
+      appLocaleChanged: previous.appLocaleTag != current.appLocaleTag,
+      appThemeModeChanged: previous.appThemeMode != current.appThemeMode,
+      staticDisplayMessagesChanged:
+          previous.autoFetchMessage != current.autoFetchMessage ||
+          previous.autoFetchPlainTextMessage !=
+              current.autoFetchPlainTextMessage ||
+          previous.instrumentalMessage != current.instrumentalMessage ||
+          previous.missingSongInfoMessage != current.missingSongInfoMessage,
     );
   }
 
@@ -331,11 +393,13 @@ final class DesktopPersistLibraryLinkEffect extends DesktopSessionEffect {
   DesktopPersistLibraryLinkEffect({
     required this.song,
     required this.lyricsPath,
+    required this.lyricsRevision,
     required Map<String, Object?> configSnapshot,
   }) : configSnapshot = Map<String, Object?>.unmodifiable(configSnapshot);
 
   final SongInfo song;
   final String? lyricsPath;
+  final int lyricsRevision;
   final Map<String, Object?> configSnapshot;
 }
 
@@ -398,12 +462,21 @@ final class DesktopSessionReducer {
     DesktopSessionReducerConfig nextConfig,
   ) {
     final DesktopSessionReducerConfig previous = _config;
+    final bool appConfigurationChanged =
+        previous.appLocaleTag != nextConfig.appLocaleTag ||
+        previous.appThemeMode != nextConfig.appThemeMode;
+    final DesktopSessionReducerConfig revisedConfig = nextConfig
+        ._copyWithAppConfigurationRevision(
+          appConfigurationChanged
+              ? previous.appConfigurationRevision + 1
+              : previous.appConfigurationRevision,
+        );
     final DesktopSessionReducerConfigDiff diff =
         DesktopSessionReducerConfigDiff.between(
           previous: previous,
-          current: nextConfig,
+          current: revisedConfig,
         );
-    _config = nextConfig;
+    _config = revisedConfig;
     return diff;
   }
 
@@ -430,6 +503,10 @@ final class DesktopSessionReducer {
         panelFontSize: _config.panelFontSize,
         showFurigana: _config.showFurigana,
         refreshRate: _config.refreshRate,
+        appLocaleTag: _config.appLocaleTag,
+        clearAppLocaleTag: _config.appLocaleTag == null,
+        appThemeMode: _config.appThemeMode,
+        appConfigurationRevision: _config.appConfigurationRevision,
         songConfig: _normalizeSongConfig(state.config.songConfig),
       ),
     );
@@ -438,23 +515,65 @@ final class DesktopSessionReducer {
       return setLyrics(nextState, nextState.lyricsRuntime.lyrics!);
     }
 
+    final DesktopSessionState localizedState = diff.staticDisplayMessagesChanged
+        ? _localizeReducerStaticDisplay(nextState, diff.previous)
+        : nextState;
+
     final List<DesktopSessionEffect> effects = <DesktopSessionEffect>[];
-    final DesktopSyncPanelsEffect? panelSyncEffect = diff.affectsPanelSnapshot
-        ? _buildPanelSyncEffect(nextState)
+    final DesktopSyncPanelsEffect? panelSyncEffect =
+        diff.affectsPanelSnapshot || localizedState != nextState
+        ? _buildPanelSyncEffect(localizedState)
         : null;
     if (panelSyncEffect != null) {
       effects.add(panelSyncEffect);
     }
 
-    final SongInfo? song = nextState.lyricsRuntime.song;
+    final SongInfo? song = localizedState.lyricsRuntime.song;
     if (!diff.affectsSelectorContext ||
         song == null ||
-        nextState.instanceId == null) {
-      return _result(nextState, effects: effects);
+        localizedState.instanceId == null) {
+      return _result(localizedState, effects: effects);
     }
 
-    effects.add(_buildSelectorRefreshEffect(nextState, onlyIfVisible: true));
-    return _result(nextState, effects: effects);
+    effects.add(
+      _buildSelectorRefreshEffect(localizedState, onlyIfVisible: true),
+    );
+    return _result(localizedState, effects: effects);
+  }
+
+  DesktopSessionState _localizeReducerStaticDisplay(
+    DesktopSessionState state,
+    DesktopSessionReducerConfig previousConfig,
+  ) {
+    if (state.lyricsRuntime.lyrics != null ||
+        !state.lyricsRuntime.hasStaticDisplay) {
+      return state;
+    }
+
+    final List<String> lines = state.lyricsRuntime.staticDisplayLines;
+    String? nextMessage;
+    if (state.config.isInstrumental &&
+        lines.length == 2 &&
+        lines.last == previousConfig.instrumentalMessage) {
+      nextMessage = _config.instrumentalMessage;
+    } else if (lines.length == 1 &&
+        lines.single == previousConfig.autoFetchMessage) {
+      nextMessage = _config.autoFetchMessage;
+    } else if (lines.length == 2 &&
+        lines.last == previousConfig.autoFetchPlainTextMessage) {
+      nextMessage = _config.autoFetchPlainTextMessage;
+    } else if (lines.length == 2 &&
+        lines.last == previousConfig.missingSongInfoMessage) {
+      nextMessage = _config.missingSongInfoMessage;
+    }
+    if (nextMessage == null) {
+      return state;
+    }
+
+    // 仅替换 reducer 已知的静态提示，用户自行设置的显示文本保持原样。
+    final List<String> localizedLines = <String>[...lines]
+      ..[lines.length - 1] = nextMessage;
+    return _setDisplayTextState(state, localizedLines);
   }
 
   DesktopReducerResult handleChangMusic(
@@ -495,6 +614,9 @@ final class DesktopSessionReducer {
         showFurigana: state.config.showFurigana,
         refreshRate: state.config.refreshRate,
         windowRect: state.config.windowRect,
+        appLocaleTag: state.config.appLocaleTag,
+        appThemeMode: state.config.appThemeMode,
+        appConfigurationRevision: state.config.appConfigurationRevision,
       ),
       lastTask: DesktopIpcTask.changMusic,
     );
@@ -685,11 +807,19 @@ final class DesktopSessionReducer {
       return setInstrumental(configState, enable: true);
     }
 
+    final DesktopSessionState selectionState =
+        payload.lyrics.source == Source.local
+        ? configState
+        : configState.copyWith(
+            lyricsRuntime: configState.lyricsRuntime.copyWith(
+              clearLyricsPath: true,
+            ),
+          );
     final Map<String, Object?> nextConfig = Map<String, Object?>.from(
-      configState.config.songConfig,
+      selectionState.config.songConfig,
     )..['inst'] = false;
-    final DesktopSessionState nextState = configState.copyWith(
-      config: configState.config.copyWith(songConfig: nextConfig),
+    final DesktopSessionState nextState = selectionState.copyWith(
+      config: selectionState.config.copyWith(songConfig: nextConfig),
     );
 
     final DesktopReducerResult lyricsResult = setLyrics(
@@ -702,6 +832,7 @@ final class DesktopSessionReducer {
     ];
 
     if (payload.lyrics.source != Source.local) {
+      // 新远端歌词尚未落盘时，清除旧文件路径，避免保存失败后继续写回旧关联。
       effects.add(
         DesktopSaveRemoteLyricsEffect(
           lyrics: payload.lyrics,
@@ -767,10 +898,67 @@ final class DesktopSessionReducer {
       lyrics,
       durationMs: durationMs,
     );
+    const String ytlrcKey = LyricsLanguageRegistry.neteaseYrcTranslation;
+    final Map<int, int> yrcMatches = <int, int>{};
+    bool useYtlrc = false;
+    if (lyrics.source == Source.ne &&
+        !LyricsLanguageRegistry.hasGeneratedTranslationLayer(lyrics) &&
+        (lyrics.data['orig']?.isNotEmpty ?? false) &&
+        (lyrics.data[ytlrcKey]?.isNotEmpty ?? false)) {
+      final Map<String, Map<int, List<int?>>> indicesByStart =
+          <String, Map<int, List<int?>>>{};
+      for (final String lang in <String>['orig', ytlrcKey]) {
+        final LyricsData rawLines = lyrics.data[lang]!;
+        Map<int, int>? keptIndices;
+        if (rawLines.length != fullTimestampLyrics.data[lang]!.length) {
+          // 补全时间戳会跳过无法显示的行，配对需要使用保留下来的新索引。
+          keptIndices = <int, int>{};
+          final LyricsData completed = getFullTimestampsLyricsData(
+            rawLines,
+            durationMs: durationMs,
+            onlyLine: true,
+          );
+          for (final (int index, LyricsLine line) in completed.indexed) {
+            if (line.startMs != null && line.endMs != null) {
+              keptIndices[index] = keptIndices.length;
+            }
+          }
+        }
+        final Map<int, List<int?>> byStart = <int, List<int?>>{};
+        for (final (int index, LyricsLine line) in rawLines.indexed) {
+          if (line.startMs case final int start) {
+            (byStart[start] ??= <int?>[]).add(
+              keptIndices == null ? index : keptIndices[index],
+            );
+          }
+        }
+        indicesByStart[lang] = byStart;
+      }
+      // 以原始行首配对。偏移和桌面渲染调整后的行首可能已不同。
+      for (final MapEntry<int, List<int?>> entry
+          in indicesByStart[ytlrcKey]!.entries) {
+        final List<int?>? originals = indicesByStart['orig']![entry.key];
+        final List<int?> translations = entry.value;
+        if (originals != null && originals.length == translations.length) {
+          useYtlrc = true;
+          for (int index = 0; index < originals.length; index += 1) {
+            final int? origIndex = originals[index];
+            final int? translationIndex = translations[index];
+            if (origIndex != null && translationIndex != null) {
+              yrcMatches[origIndex] = translationIndex;
+            }
+          }
+        }
+      }
+    }
     final Lyrics offsetLyrics = fullTimestampLyrics.withOffset(
       state.config.offsetMs,
     );
     final MultiLyricsData multiLyricsData = _buildMultiLyricsData(offsetLyrics);
+    if (useYtlrc) {
+      multiLyricsData['ts'] = multiLyricsData[ytlrcKey]!;
+    }
+    multiLyricsData.remove(ytlrcKey);
     final LyricsData filteredOrig =
         multiLyricsData['orig'] ?? const <LyricsLine>[];
     if (filteredOrig.isEmpty) {
@@ -787,6 +975,7 @@ final class DesktopSessionReducer {
     final DesktopLyricsMapping lyricsMapping = _buildLyricsMapping(
       multiLyricsData: multiLyricsData,
       source: lyrics.source,
+      yrcMatches: useYtlrc ? yrcMatches : null,
     );
     final DesktopAssignedLyricsSlots assignedLyricsSlots = _lyricsTrackAssigner
         .assignPositions(multiLyricsData['orig']!);
@@ -1255,8 +1444,15 @@ final class DesktopSessionReducer {
   MultiLyricsData _buildMultiLyricsData(Lyrics lyrics) {
     final MultiLyricsData multiLyricsData = <String, LyricsData>{
       for (final MapEntry<String, LyricsData> entry in lyrics.data.entries)
-        LyricsLanguageRegistry.normalizeKey(entry.key) ?? entry.key:
-            List<LyricsLine>.unmodifiable(entry.value.toList(growable: false)),
+        if (entry.key != LyricsLanguageRegistry.legacyLddcTranslation)
+          LyricsLanguageRegistry.normalizeKey(entry.key) ??
+              entry.key: List<LyricsLine>.unmodifiable(
+            entry.value.toList(growable: false),
+          ),
+      // 历史生成译文的优先级由键决定，避免受到 JSON 轨道顺序影响。
+      if (lyrics.data[LyricsLanguageRegistry.legacyLddcTranslation]
+          case final LyricsData generated)
+        'ts': generated,
     };
     final LyricsData? origLines = multiLyricsData['orig'];
     if (origLines == null) {
@@ -1301,6 +1497,7 @@ final class DesktopSessionReducer {
   DesktopLyricsMapping _buildLyricsMapping({
     required MultiLyricsData multiLyricsData,
     required Source source,
+    required Map<int, int>? yrcMatches,
   }) {
     final LyricsData orig = multiLyricsData['orig']!;
     final LyricsData? origLrc = multiLyricsData['orig_lrc'];
@@ -1310,12 +1507,14 @@ final class DesktopSessionReducer {
       if (lang == 'orig' || lang == 'orig_lrc') {
         continue;
       }
-      final Map<int, int> indexMapping = _lyricsLineMatcher.findClosestMatch(
-        orig,
-        entry.value,
-        data3: origLrc,
-        source: source,
-      );
+      final Map<int, int> indexMapping = lang == 'ts' && yrcMatches != null
+          ? yrcMatches
+          : _lyricsLineMatcher.findClosestMatch(
+              orig,
+              entry.value,
+              data3: origLrc,
+              source: source,
+            );
       mapping[lang] = <int, LyricsLine>{
         for (final MapEntry<int, int> item in indexMapping.entries)
           item.key: entry.value[item.value],
@@ -1383,6 +1582,7 @@ final class DesktopSessionReducer {
     return DesktopPersistLibraryLinkEffect(
       song: song,
       lyricsPath: state.lyricsRuntime.lyricsPath,
+      lyricsRevision: state.lyricsRuntime.lyricsRevision,
       configSnapshot: _buildPersistedSongConfig(state.config),
     );
   }

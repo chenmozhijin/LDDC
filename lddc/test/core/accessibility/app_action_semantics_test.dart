@@ -1,6 +1,6 @@
 import 'dart:ui' show Tristate;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/core/accessibility/app_action_semantics.dart';
@@ -9,8 +9,8 @@ void main() {
   test('原生平台控件 identifier 全局唯一且数量保持在收口范围', () {
     expect(
       AppSemanticsIdentifiers.all,
-      hasLength(28),
-      reason: '28 项包含原生操作入口、四个拖放目标以及预览结果证据；新增协议项必须重新审计',
+      hasLength(29),
+      reason: '包含 Android 设置撤权入口、其他原生操作入口、拖放目标及预览结果标识',
     );
     expect(
       AppSemanticsIdentifiers.all.toSet(),

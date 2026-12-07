@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../logging/desktop_lyrics_logger.dart';
 
 import 'desktop_floating_window_shell_page.dart';

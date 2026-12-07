@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,6 +95,11 @@ void main() {
         (MethodCall call) => call.method,
       );
       expect(methods, contains('setAsFrameless'));
+      final MethodCall minimumSizeCall = windowManagerCalls.firstWhere(
+        (MethodCall call) => call.method == 'setMinimumSize',
+      );
+      expect(minimumSizeCall.arguments, containsPair('width', 320.0));
+      expect(minimumSizeCall.arguments, containsPair('height', 90.0));
       expect(methods, isNot(contains('setHasShadow')));
       expect(methods, isNot(contains('setIgnoreMouseEvents')));
     } finally {

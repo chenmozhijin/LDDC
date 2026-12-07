@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'auto_fetch_models.dart';
+import '../network/request_cancellation.dart';
 
 const TextSimilarity _textSimilarity = TextSimilarity();
 const ArtistParser _artistParser = ArtistParser();
@@ -20,15 +21,46 @@ class AutoFetchUseCase {
   final AutoFetchLyricsGateway _gateway;
 
   Future<AutoFetchResult> execute(AutoFetchRequest request) async {
-    final _AutoFetchRunGuard guard = _AutoFetchRunGuard(request.shouldCancel);
-    guard.throwIfCancelled();
-    return _executeCore(request, guard).timeout(
-      request.timeout,
-      onTimeout: () {
-        guard.cancel();
-        throw TimeoutException('自动获取超时');
-      },
+    final token = RequestCancellationToken(
+      parent: request.cancellationToken ?? RequestCancellationToken.current,
     );
+    final guard = _AutoFetchRunGuard(token);
+    Timer? timer;
+    void Function()? removeListener;
+    try {
+      guard.throwIfCancelled();
+      final result = Completer<AutoFetchResult>();
+      // 一个总计时器覆盖全部来源；超时先确定外层终态，再中止真实网络。
+      timer = Timer(request.timeout, () {
+        if (!result.isCompleted) {
+          result.completeError(TimeoutException('自动获取超时'));
+          token.cancel();
+        }
+      });
+      removeListener = token.addCancellationListener(() {
+        if (!result.isCompleted) {
+          result.completeError(const AutoFetchCancelledException());
+        }
+      });
+      RequestCancellationToken.runWith(
+        token,
+        () => _executeCore(request, guard),
+      ).then<void>(
+        (value) {
+          if (!result.isCompleted) result.complete(value);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!result.isCompleted) result.completeError(error, stack);
+        },
+      );
+      return await result.future;
+    } finally {
+      timer?.cancel();
+      removeListener?.call();
+      // eagerError或忽略取消的替身可能留下其他来源；迟到结果仍被观察，但不再编排。
+      token.cancel();
+      token.dispose();
+    }
   }
 
   Future<AutoFetchResult> _executeCore(
@@ -211,6 +243,9 @@ class AutoFetchUseCase {
         searchType: SearchType.song,
       );
       guard.throwIfCancelled();
+    } on RequestCancelledException {
+      guard.throwIfCancelled();
+      rethrow;
     } on AutoFetchCancelledException {
       rethrow;
     } on Exception catch (error, stackTrace) {
@@ -296,6 +331,9 @@ class AutoFetchUseCase {
           ..state = _CandidateState.usable
           ..lyrics = lyrics;
         return true;
+      } on RequestCancelledException {
+        guard.throwIfCancelled();
+        rethrow;
       } on AutoFetchCancelledException {
         rethrow;
       } on Exception catch (error, stackTrace) {
@@ -581,7 +619,11 @@ class AutoFetchUseCase {
 
   int _lyricsQualityRank(Lyrics lyrics) {
     final bool verbatim = lyrics.types['orig'] == LyricsType.verbatim;
-    final bool translation = lyrics.data.containsKey('ts');
+    // 网易云可能只提供 YRC 时间轴上的译文。
+    final bool translation =
+        lyrics.data.containsKey('ts') ||
+        LyricsLanguageRegistry.resolveDataKey(lyrics, 'ts') ==
+            LyricsLanguageRegistry.neteaseYrcTranslation;
     final bool romanization = lyrics.data.containsKey('roma');
     if (verbatim && translation && romanization) {
       return 7;
@@ -835,20 +877,14 @@ class _MatchedLyricsCandidate {
 
 /// 单次 execute 的取消状态。
 ///
-/// 外部取消回调负责表达用户取消；[cancel] 由超时分支调用。两者都统一转换为
-/// [AutoFetchCancelledException]，使迟到的搜索或歌词结果在内部立即停止继续编排。
+/// 只读取本次网络令牌，避免轮询回调与传输取消形成两套状态。
+/// 迟到的搜索或歌词结果仍在异步边界停止编排。
 class _AutoFetchRunGuard {
-  _AutoFetchRunGuard(this._shouldCancel);
-
-  final bool Function()? _shouldCancel;
-  bool _cancelled = false;
-
-  void cancel() {
-    _cancelled = true;
-  }
+  _AutoFetchRunGuard(this._token);
+  final RequestCancellationToken _token;
 
   void throwIfCancelled() {
-    if (_cancelled || (_shouldCancel?.call() ?? false)) {
+    if (_token.isCancelled) {
       throw const AutoFetchCancelledException();
     }
   }

@@ -125,48 +125,47 @@ double computeDesktopLyricsSlotOpacity<T>({
     return 1.0;
   }
 
-  const int maxFadeTimeMs = 10000;
-  final int intervalMs = track != 0
-      ? math.min(slotWindow.intervalMs, maxFadeTimeMs)
-      : slotWindow.intervalMs;
+  final int intervalMs = _resolveFadeIntervalMs(slotWindow.intervalMs, track);
   if (intervalMs == 0) {
     return 1.0;
   }
 
-  int alpha = 255;
-  if (slotWindow.focusKind == DesktopLyricsSlotFocusKind.previous) {
-    final int fadeTimeMs = track != 0
-        ? math.min(currentTimeMs - slotWindow.lineEndMs, maxFadeTimeMs)
-        : currentTimeMs - slotWindow.lineEndMs;
-    alpha = 255 - ((fadeTimeMs / intervalMs) * 255).toInt();
-  } else if (slotWindow.focusKind == DesktopLyricsSlotFocusKind.next) {
-    final int fadeTimeMs = track != 0
-        ? math.min(slotWindow.lineStartMs - currentTimeMs, maxFadeTimeMs)
-        : slotWindow.lineStartMs - currentTimeMs;
-    alpha = 255 - ((fadeTimeMs / intervalMs) * 255).toInt();
-  }
-
-  return alpha.clamp(0, 255) / 255.0;
+  final int fadeTimeMs =
+      slotWindow.focusKind == DesktopLyricsSlotFocusKind.previous
+      ? currentTimeMs - slotWindow.lineEndMs
+      : slotWindow.lineStartMs - currentTimeMs;
+  final int alpha =
+      255 - ((fadeTimeMs.clamp(0, intervalMs) / intervalMs) * 255).toInt();
+  return alpha / 255.0;
 }
 
+// 并行轨道最多在句首、句尾各淡变 10 秒。计划透明度和绘制插值共用这个时长，
+// 避免绘制时按整段空白插值，让并行行在离实际演唱很远时仍可见。
+int _resolveFadeIntervalMs(int intervalMs, int track) =>
+    track == 0 ? intervalMs : math.min(intervalMs, 10000);
+
 int? resolveDesktopLyricsTransitionStartMs<T>(
-  DesktopLyricsSlotWindow<T> slotWindow,
-) {
+  DesktopLyricsSlotWindow<T> slotWindow, {
+  int track = 0,
+}) {
   return switch (slotWindow.focusKind) {
     DesktopLyricsSlotFocusKind.current => null,
     DesktopLyricsSlotFocusKind.previous => slotWindow.lineEndMs,
     DesktopLyricsSlotFocusKind.next =>
-      slotWindow.lineStartMs - slotWindow.intervalMs,
+      slotWindow.lineStartMs -
+          _resolveFadeIntervalMs(slotWindow.intervalMs, track),
   };
 }
 
 int? resolveDesktopLyricsTransitionEndMs<T>(
-  DesktopLyricsSlotWindow<T> slotWindow,
-) {
+  DesktopLyricsSlotWindow<T> slotWindow, {
+  int track = 0,
+}) {
   return switch (slotWindow.focusKind) {
     DesktopLyricsSlotFocusKind.current => null,
     DesktopLyricsSlotFocusKind.previous =>
-      slotWindow.lineEndMs + slotWindow.intervalMs,
+      slotWindow.lineEndMs +
+          _resolveFadeIntervalMs(slotWindow.intervalMs, track),
     DesktopLyricsSlotFocusKind.next => slotWindow.lineStartMs,
   };
 }

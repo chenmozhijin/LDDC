@@ -99,6 +99,7 @@ class AndroidSafLyricsScanUseCase {
           _AndroidSafLyricsScanDirectory(
             uri: treeUri,
             relativeDirectoryPath: '',
+            relativeDirectorySegments: const <String>[],
           ),
         );
 
@@ -139,103 +140,94 @@ class AndroidSafLyricsScanUseCase {
 
       final _AndroidSafLyricsScanDirectory directory = pendingDirectories
           .removeFirst();
-      if (directory.offset == 0) {
-        queuedDirectoryUris.remove(directory.uri);
-        if (!visitedDirectoryUris.add(directory.uri)) {
-          // 目录环或 provider 重复返回同一个目录：跳过，避免无限遍历。
-          continue;
-        }
+      queuedDirectoryUris.remove(directory.uri);
+      if (!visitedDirectoryUris.add(directory.uri)) {
+        // 同一目录只打开一次cursor，循环引用不重复打开。
+        continue;
       }
       final String directoryLabel = directory.relativeDirectoryPath.isEmpty
           ? (treeLabel.trim().isEmpty ? directory.uri : treeLabel)
           : directory.relativeDirectoryPath;
 
-      final AndroidSafTreePage page;
       try {
-        page = await treePort.listChildrenPage(
+        await for (final entries in treePort.listChildren(
           uri: directory.uri,
-          offset: directory.offset,
-          limit: _directoryPageSize,
-        );
-      } on Exception catch (error) {
-        // 单个目录枚举失败（权限被回收、provider 异常）只记录：其余目录仍要导入。
-        errors.add('${error.runtimeType}: $error');
-        continue;
-      }
-      scannedDirectoryCount += 1;
-      publishProgress(directoryLabel);
-
-      // 每一页都必须续页（不只是首页）：等号右侧的 `>` 判断一次写清"偏移必须前进"，
-      // 否则端口返回错误偏移时本循环会永远取到同一页，把 UI 线程拖死。
-      final int? nextOffset = page.nextOffset;
-      if (nextOffset != null) {
-        if (nextOffset > directory.offset) {
-          // 后续分页排在队首：当前目录的下一页先于本轮新发现的子目录。
-          pendingDirectories.addFirst(directory.nextPage(nextOffset));
-        } else {
-          errors.add(
-            '目录分页偏移未前进：${directory.uri} offset=${directory.offset} '
-            'nextOffset=$nextOffset',
-          );
-        }
-      }
-
-      for (final AndroidSafTreeEntry child in page.entries) {
-        if (shouldCancel?.call() ?? false) {
-          cancelled = true;
-          break;
-        }
-        if (child.isDirectory) {
-          if (!recursive ||
-              visitedDirectoryUris.contains(child.uri) ||
-              !queuedDirectoryUris.add(child.uri)) {
-            continue;
-          }
-          pendingDirectories.addLast(
-            _AndroidSafLyricsScanDirectory(
-              uri: child.uri,
-              relativeDirectoryPath: joinAndroidSafRelativePath(
-                directory.relativeDirectoryPath,
-                child.displayName,
-              ),
-            ),
-          );
-          continue;
-        }
-        if (!child.isFile) {
-          // 端口契约上"目录/文件"必有一真；两者皆假的实现（异常 provider）若被静默
-          // 跳过，目录子树会无声消失，因此必须留下记录。
-          errors.add('目录项既不是文件也不是目录：${child.displayName} (${child.uri})');
-          continue;
-        }
-        if (!acceptedExtensions.contains(_extensionOf(child.displayName))) {
-          continue;
-        }
-        if (!seenFileUris.add(child.uri)) {
-          // 同一文档被多个目录返回：只导入一次。
-          continue;
-        }
-        final String relativePath = joinAndroidSafRelativePath(
-          directory.relativeDirectoryPath,
-          child.displayName,
-        );
-        chunk.add(
-          SafDocumentSource(
-            documentUri: child.uri,
-            treeUri: treeUri,
-            treeLabel: treeLabel,
-            // 可读落点按"源树显示名 + 树内相对路径"拼好：展示层不允许解析 URI。
-            displayPath: buildAndroidSafDisplayPath(
-              treeLabel: treeLabel,
-              relativePath: relativePath,
-            ),
-          ),
-        );
-        foundCount += 1;
-        if (chunk.length >= _chunkSize) {
-          flushChunk();
+          chunkSize: _directoryPageSize,
+        )) {
+          scannedDirectoryCount += 1;
           publishProgress(directoryLabel);
+          for (final AndroidSafTreeEntry child in entries) {
+            if (shouldCancel?.call() ?? false) {
+              cancelled = true;
+              break;
+            }
+            if (child.isDirectory) {
+              if (!recursive ||
+                  visitedDirectoryUris.contains(child.uri) ||
+                  !queuedDirectoryUris.add(child.uri)) {
+                continue;
+              }
+              pendingDirectories.addLast(
+                _AndroidSafLyricsScanDirectory(
+                  uri: child.uri,
+                  relativeDirectoryPath: joinAndroidSafRelativePath(
+                    directory.relativeDirectoryPath,
+                    child.displayName,
+                  ),
+                  // Provider ID 不包含层级。保留枚举时看到的目录名，同目录条目共享列表。
+                  relativeDirectorySegments: List<String>.unmodifiable(<String>[
+                    ...directory.relativeDirectorySegments,
+                    child.displayName,
+                  ]),
+                ),
+              );
+              continue;
+            }
+            if (!child.isFile) {
+              // 端口契约上"目录/文件"必有一真；两者皆假的实现（异常 provider）若被静默
+              // 跳过，目录子树会无声消失，因此必须留下记录。
+              errors.add('目录项既不是文件也不是目录：${child.displayName} (${child.uri})');
+              continue;
+            }
+            if (!acceptedExtensions.contains(_extensionOf(child.displayName))) {
+              continue;
+            }
+            if (!seenFileUris.add(child.uri)) {
+              // 同一文档被多个目录返回：只导入一次。
+              continue;
+            }
+            final String relativePath = joinAndroidSafRelativePath(
+              directory.relativeDirectoryPath,
+              child.displayName,
+            );
+            chunk.add(
+              SafDocumentSource(
+                documentUri: child.uri,
+                treeUri: treeUri,
+                treeLabel: treeLabel,
+                relativeDirectorySegments: directory.relativeDirectorySegments,
+                // 可读落点按"源树显示名 + 树内相对路径"拼好：展示层不允许解析 URI。
+                displayPath: buildAndroidSafDisplayPath(
+                  treeLabel: treeLabel,
+                  relativePath: relativePath,
+                ),
+              ),
+            );
+            foundCount += 1;
+            if (chunk.length >= _chunkSize) {
+              flushChunk();
+              publishProgress(directoryLabel);
+            }
+          }
+          // 尾条回调也可能触发取消，不能先拉取下一块再发现令牌已取消。
+          if (cancelled || (shouldCancel?.call() ?? false)) {
+            cancelled = true;
+            break;
+          }
         }
+      } on Exception catch (error) {
+        // await-for退出会关闭当前cursor；其余目录继续扫描。
+        errors.add('${error.runtimeType}: $error');
       }
       if (cancelled) {
         break;
@@ -256,20 +248,12 @@ final class _AndroidSafLyricsScanDirectory {
   const _AndroidSafLyricsScanDirectory({
     required this.uri,
     required this.relativeDirectoryPath,
-    this.offset = 0,
+    required this.relativeDirectorySegments,
   });
 
   final String uri;
   final String relativeDirectoryPath;
-  final int offset;
-
-  _AndroidSafLyricsScanDirectory nextPage(int nextOffset) {
-    return _AndroidSafLyricsScanDirectory(
-      uri: uri,
-      relativeDirectoryPath: relativeDirectoryPath,
-      offset: nextOffset,
-    );
-  }
+  final List<String> relativeDirectorySegments;
 }
 
 /// 取小写扩展名（不含点），与本项目"扩展名白名单"的写法保持一致。

@@ -8,6 +8,106 @@ import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  group('保存目标在存在检查和写入间保持一致', () {
+    for (final mode in LocalMatchFileNameMode.values) {
+      test('$mode 使用同一个最终目标实例', () async {
+        final persistence = _FakeLyricsSavePersistence();
+        final useCase = LocalMatchUseCase(
+          mediaGateway: _FakeLocalMatchMediaGateway(),
+          autoFetchExecutor: (_) async {
+            const remote = SongInfo(source: Source.qm, title: 'Cloud');
+            return AutoFetchResult(
+              lyrics: _buildLyrics(remote),
+              matchedSongInfo: remote,
+              score: 99,
+            );
+          },
+        );
+        final result = await useCase.run(
+          entries: const [
+            LocalMatchSongEntry(
+              songInfo: SongInfo(
+                source: Source.local,
+                path:
+                    'content://provider/tree/root/document/root%2FAlbum%2Fa.mp3',
+                title: 'Local',
+              ),
+              rootPath: 'content://provider/tree/root',
+              safRelativePath: 'Album/a.mp3',
+            ),
+          ],
+          options: LocalMatchRunOptions(
+            saveMode: LocalMatchSaveMode.mirror,
+            saveRootPath: 'content://provider/tree/exports',
+            fileNameMode: mode,
+            saveToTagMode: LocalMatchSaveToTagMode.onlyFile,
+            lyricsFormat: LyricsFormat.lineByLineLrc,
+            fileNameFormat: '%<title>',
+            langs: ['orig'],
+            sources: [Source.qm],
+            minScore: 55,
+            skipExistingLyrics: true,
+          ),
+          lyricsPersistencePort: persistence,
+        );
+        expect(result.successCount, 1);
+        expect(persistence.existsRequests, hasLength(1));
+        expect(
+          persistence.savedTargets.single,
+          same(persistence.existsRequests.single),
+        );
+        expect(persistence.savedTargets.single.fileName, switch (mode) {
+          LocalMatchFileNameMode.song => 'a.lrc',
+          LocalMatchFileNameMode.formatBySong => 'Local.lrc',
+          LocalMatchFileNameMode.formatByLyrics => 'Cloud.lrc',
+        });
+      });
+    }
+    test('云端命名在匹配后检查真实文件，命中时不再写入', () async {
+      final persistence = _FakeLyricsSavePersistence()..existsResult = true;
+      var fetches = 0;
+      final useCase = LocalMatchUseCase(
+        mediaGateway: _FakeLocalMatchMediaGateway(),
+        autoFetchExecutor: (_) async {
+          fetches++;
+          const remote = SongInfo(source: Source.qm, title: 'Cloud');
+          return AutoFetchResult(
+            lyrics: _buildLyrics(remote),
+            matchedSongInfo: remote,
+            score: 99,
+          );
+        },
+      );
+      final result = await useCase.run(
+        entries: const [
+          LocalMatchSongEntry(
+            songInfo: SongInfo(
+              source: Source.local,
+              path: 'local.mp3',
+              title: 'Local',
+            ),
+            rootPath: null,
+          ),
+        ],
+        options: LocalMatchRunOptions(
+          saveMode: LocalMatchSaveMode.song,
+          fileNameMode: LocalMatchFileNameMode.formatByLyrics,
+          saveToTagMode: LocalMatchSaveToTagMode.onlyFile,
+          lyricsFormat: LyricsFormat.lineByLineLrc,
+          fileNameFormat: '%<title>',
+          langs: ['orig'],
+          sources: [Source.qm],
+          minScore: 55,
+          skipExistingLyrics: true,
+        ),
+        lyricsPersistencePort: persistence,
+      );
+      expect(fetches, 1);
+      expect(result.skipCount, 1);
+      expect(persistence.existsRequests.single.fileName, 'Cloud.lrc');
+      expect(persistence.savedTargets, isEmpty);
+    });
+  });
   group('LocalMatchGetInfosUseCase', () {
     test('先解析 cue 并排除其引用音频，再解析普通音频', () async {
       final Directory dir = await Directory.systemTemp.createTemp(
@@ -85,6 +185,67 @@ FILE "disc.flac" WAVE
       expect(gateway.audioReadCalls, isNot(contains(cueAudioPath)));
       expect(progressEvents.first.text, '遍历文件...');
       expect(progressEvents.last.text, isEmpty);
+    });
+
+    test('缺少 INDEX 01 的 CUE 只记录本文件错误并继续扫描后续文件', () async {
+      final Directory dir = await Directory.systemTemp.createTemp(
+        'lddc-local-match-bad-cue-',
+      );
+      addTearDown(() async {
+        if (dir.existsSync()) {
+          await dir.delete(recursive: true);
+        }
+      });
+      final String rootDir = p.join(dir.path, 'root');
+      await Directory(rootDir).create(recursive: true);
+      final String goodAudioPath = p.join(rootDir, 'good.flac');
+      final String badAudioPath = p.join(rootDir, 'bad.flac');
+      final String laterAudioPath = p.join(rootDir, 'later.flac');
+      await File(goodAudioPath).writeAsBytes(const <int>[0]);
+      await File(badAudioPath).writeAsBytes(const <int>[0]);
+      await File(laterAudioPath).writeAsBytes(const <int>[0]);
+      await File(p.join(rootDir, '01-good.cue')).writeAsString('''
+FILE "good.flac" WAVE
+  TRACK 01 AUDIO
+    TITLE "Good before"
+    INDEX 01 00:00:00
+''');
+      await File(p.join(rootDir, '02-bad.cue')).writeAsString('''
+FILE "bad.flac" WAVE
+  TRACK 02 AUDIO
+    TITLE "Missing index"
+''');
+      await File(p.join(rootDir, '03-later.cue')).writeAsString('''
+FILE "later.flac" WAVE
+  TRACK 03 AUDIO
+    TITLE "Good after"
+    INDEX 01 00:00:00
+''');
+
+      final _FakeLocalMatchMediaGateway gateway = _FakeLocalMatchMediaGateway()
+        ..durationByPath[goodAudioPath] = 1000
+        ..durationByPath[laterAudioPath] = 1000;
+      final LocalMatchGetInfosResult result = await LocalMatchGetInfosUseCase(
+        mediaGateway: gateway,
+      ).run(inputPaths: <String>[rootDir]);
+
+      expect(result.cancelled, isFalse);
+      expect(
+        result.entries
+            .where((LocalMatchSongEntry entry) => entry.songInfo.fromCue)
+            .map((LocalMatchSongEntry entry) => entry.songInfo.title),
+        <String?>['Good before', 'Good after'],
+      );
+      // 坏 CUE 未能证明其音频已被轨道引用，因此该音频仍按普通歌曲处理。
+      expect(result.entries, hasLength(3));
+      expect(
+        result.entries.map((LocalMatchSongEntry entry) => entry.songInfo.path),
+        contains(badAudioPath),
+      );
+      expect(result.errors, hasLength(1));
+      expect(result.errors.single, contains('INDEX 01'));
+      expect(result.errors.single, contains('02-bad.cue'));
+      expect(gateway.audioReadCalls, <String>[badAudioPath]);
     });
 
     test('重叠输入去重，并报告不存在的路径', () async {
@@ -352,7 +513,7 @@ FILE "disc.flac" WAVE
     test('传入 lyricsPersistencePort 时通过端口写入歌词文件', () async {
       final SongInfo localSong = SongInfo(
         source: Source.local,
-        path: 'content://doc/song.mp3',
+        path: 'content://tree/tree/root/document/root%2FPersisted.mp3',
         title: 'Persisted',
         artist: SongArtist(<String>['Singer']),
       );
@@ -377,7 +538,8 @@ FILE "disc.flac" WAVE
         entries: <LocalMatchSongEntry>[
           LocalMatchSongEntry(
             songInfo: localSong,
-            rootPath: 'content://tree/root',
+            rootPath: 'content://tree/tree/root',
+            safRelativePath: 'Persisted.mp3',
           ),
         ],
         options: LocalMatchRunOptions(
@@ -401,15 +563,15 @@ FILE "disc.flac" WAVE
         result.statuses.single.displayPath,
         'content://tree/root/Persisted.lrc',
       );
-      expect(persistence.savedRequests, hasLength(1));
-      expect(persistence.savedRequests.single.songInfo.title, 'Persisted');
+      expect(persistence.savedTargets, hasLength(1));
+      expect(persistence.savedTargets.single.fileName, 'Persisted.lrc');
       expect(persistence.savedTexts.single, contains('[00:00.000]'));
     });
 
     test('状态随可读落点一起返回，界面不必再解析编码 URI', () async {
       final SongInfo localSong = SongInfo(
         source: Source.local,
-        path: 'content://doc/song.mp3',
+        path: 'content://tree/tree/root/document/root%2FPersisted.mp3',
         title: 'Persisted',
         artist: SongArtist(<String>['Singer']),
       );
@@ -435,7 +597,8 @@ FILE "disc.flac" WAVE
         entries: <LocalMatchSongEntry>[
           LocalMatchSongEntry(
             songInfo: localSong,
-            rootPath: 'content://tree/root',
+            rootPath: 'content://tree/tree/root',
+            safRelativePath: 'Album/Persisted.mp3',
           ),
         ],
         options: LocalMatchRunOptions(
@@ -461,7 +624,7 @@ FILE "disc.flac" WAVE
     test('skipExistingLyrics 可复用 lyricsPersistencePort 的 exists 判定', () async {
       final SongInfo localSong = SongInfo(
         source: Source.local,
-        path: 'content://doc/existing.mp3',
+        path: 'content://tree/tree/root/document/root%2Fexisting.mp3',
         title: 'Existing',
       );
       int autoFetchCalls = 0;
@@ -479,7 +642,8 @@ FILE "disc.flac" WAVE
         entries: <LocalMatchSongEntry>[
           LocalMatchSongEntry(
             songInfo: localSong,
-            rootPath: 'content://tree/root',
+            rootPath: 'content://tree/tree/root',
+            safRelativePath: 'existing.mp3',
           ),
         ],
         options: LocalMatchRunOptions(
@@ -829,7 +993,8 @@ FILE "disc.flac" WAVE
       final LocalMatchUseCase useCase = LocalMatchUseCase(
         autoFetchExecutor: (AutoFetchRequest request) async {
           await completer.future;
-          requestObservedCancel = request.shouldCancel?.call() ?? false;
+          requestObservedCancel =
+              request.cancellationToken?.isCancelled ?? false;
           return completer.future;
         },
         mediaGateway: gateway,
@@ -908,7 +1073,7 @@ FILE "disc.flac" WAVE
     });
 
     test('跳过检查只访问当前保存模式需要的目标', () async {
-      const String songPath = 'content://doc/song.mp3';
+      const String songPath = 'song.mp3';
       final _FakeLyricsSavePersistence filePersistence =
           _FakeLyricsSavePersistence()..existsResult = true;
       final _FakeLocalMatchMediaGateway onlyFileGateway =
@@ -1091,33 +1256,32 @@ FILE "disc.flac" WAVE
 
 class _FakeLyricsSavePersistence extends LyricsSavePersistencePort
     implements LyricsSaveExistencePort {
-  final List<LyricsSaveRequest> savedRequests = <LyricsSaveRequest>[];
+  final List<FileSaveTarget> savedTargets = [];
   final List<String> savedTexts = <String>[];
-  final List<LyricsSaveRequest> existsRequests = <LyricsSaveRequest>[];
+  final List<FileSaveTarget> existsRequests = [];
 
   /// 模拟安卓实现给出的可读落点（真实实现由授权树显示名拼出）。
   String? displayPathResult;
   bool existsResult = false;
 
   @override
-  String displayPathFor(LyricsSaveRequest request, String path) {
-    return displayPathResult ?? super.displayPathFor(request, path);
-  }
-
-  @override
-  Future<bool> exists({required LyricsSaveRequest request}) async {
-    existsRequests.add(request);
+  Future<bool> exists({required FileSaveTarget target}) async {
+    existsRequests.add(target);
     return existsResult;
   }
 
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    savedRequests.add(request);
+    savedTargets.add(target);
     savedTexts.add(String.fromCharCodes(bytes));
-    return 'content://tree/root/${request.songInfo.title}${request.lyricsFormat.ext}';
+    return LyricsSaveOutcome(
+      path: 'content://tree/root/${target.fileName}',
+      displayPath:
+          displayPathResult ?? 'content://tree/root/${target.fileName}',
+    );
   }
 }
 

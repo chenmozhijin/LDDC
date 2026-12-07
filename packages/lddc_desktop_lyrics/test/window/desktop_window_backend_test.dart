@@ -25,6 +25,27 @@ void main() {
       expect(() => session.enabledLangs.add('roma'), throwsUnsupportedError);
     });
 
+    test('locale 或主题 revision 变化会使浮窗会话快照失效', () {
+      final DesktopFloatingSessionSnapshot previous =
+          DesktopFloatingSessionSnapshot(
+            appConfiguration: const DesktopWindowAppConfiguration(
+              revision: 1,
+              localeTag: 'en',
+              themeMode: 'auto',
+            ),
+          );
+      final DesktopFloatingSessionSnapshot next =
+          DesktopFloatingSessionSnapshot(
+            appConfiguration: const DesktopWindowAppConfiguration(
+              revision: 2,
+              localeTag: 'zh-Hans',
+              themeMode: 'dark',
+            ),
+          );
+
+      expect(desktopFloatingSessionEquals(previous, next), isFalse);
+    });
+
     test('子 engine 的空宿主不会创建窗口或持有资源', () async {
       const DesktopNoopFloatingWindowHost floatingHost =
           DesktopNoopFloatingWindowHost();

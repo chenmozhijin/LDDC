@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +11,7 @@ import 'package:lddc/src/app/bootstrap/app_runtime_providers.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/features/local_match/application/local_match_dependencies.dart';
@@ -26,6 +27,108 @@ import '../../../integration_test/support/integration_drivers.dart';
 
 void main() {
   group('LocalMatchPageController', () {
+    test('F24收尾后撤权保留已扫描歌曲，重规划为阻塞状态且不能再开始', () async {
+      const tree = AndroidSafTreeToken(
+        uri: 'content://provider/tree/primary%3AMusic',
+        displayName: 'Music',
+      );
+      final operations = AndroidSafTreeOperations();
+      addTearDown(operations.close);
+      final container = _createContainer(
+        capability: _androidCapability(),
+        treeOperations: operations,
+        picker: _FakeLocalMatchInputPicker(androidTreeToken: tree),
+        androidGetInfosUseCase: _StubAndroidSafLocalMatchGetInfosUseCase(
+          resultBuilder: (_) => AndroidSafLocalMatchGetInfosResult(
+            entries: [
+              LocalMatchSongEntry(
+                songInfo: SongInfo(
+                  source: Source.local,
+                  path: '${tree.uri}/document/primary%3AMusic%2Fa.mp3',
+                  title: 'A',
+                ),
+                rootPath: tree.uri,
+                displayPath: 'Music/a.mp3',
+              ),
+            ],
+            errors: const [],
+            cancelled: false,
+            checkpoint: null,
+          ),
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        localMatchPageControllerProvider.notifier,
+      );
+      await controller.selectAndroidTree();
+      expect(controller.currentState.queueItems, hasLength(1));
+      expect(controller.currentState.canStart, isTrue);
+      final id = controller.currentState.queueItems.single.id;
+      await operations.revoke(treeUri: tree.uri, release: () async {});
+      expect(controller.currentState.queueItems.single.id, id);
+      expect(
+        controller.currentState.queueItems.single.savePlan.hasBlockingError,
+        isTrue,
+      );
+      expect(controller.currentState.androidTreeToken, isNull);
+      expect(controller.currentState.canStart, isFalse);
+    });
+    test('F24撤销歌曲树等待扫描退出，然后清除选择和恢复入口', () async {
+      final operations = AndroidSafTreeOperations();
+      addTearDown(operations.close);
+      final started = Completer<void>();
+      final cleanup = Completer<void>();
+      LocalMatchCancellationToken? token;
+      final scan = _StubAndroidSafLocalMatchGetInfosUseCase(
+        waitBeforeResult: (value) async {
+          token = value;
+          started.complete();
+          await cleanup.future;
+        },
+        resultBuilder: (_) => AndroidSafLocalMatchGetInfosResult(
+          entries: const [],
+          errors: const [],
+          cancelled: true,
+          checkpoint: null,
+        ),
+      );
+      final container = _createContainer(
+        capability: _androidCapability(),
+        picker: _FakeLocalMatchInputPicker(androidTreeToken: _androidTree),
+        androidGetInfosUseCase: scan,
+        treeOperations: operations,
+      );
+      addTearDown(container.dispose);
+      addTearDown(() {
+        if (!cleanup.isCompleted) cleanup.complete();
+      });
+      final controller = container.read(
+        localMatchPageControllerProvider.notifier,
+      );
+      final scanning = controller.selectAndroidTree();
+      await started.future;
+      expect(operations.activeCount, 1);
+      var released = false;
+      final revoke = operations.revoke(
+        treeUri: _androidTree.uri,
+        release: () async {
+          expect(controller.currentState.isBusy, isFalse);
+          released = true;
+        },
+      );
+      expect(token?.isCancelled, isTrue);
+      expect(released, isFalse);
+      cleanup.complete();
+      await scanning;
+      await revoke;
+      expect(operations.activeCount, 0);
+      expect(controller.currentState.androidTreeToken, isNull);
+      expect(
+        controller.currentState.notice?.code,
+        LocalMatchNoticeCode.safPermissionRevoked,
+      );
+    });
     test('Android 初始和清空队列后都保持 SAF 目录模式', () {
       final ProviderContainer container = _createContainer(
         capability: _androidCapability(),
@@ -597,7 +700,11 @@ void main() {
             resultBuilder: (AndroidSafTreeToken rootTree) =>
                 AndroidSafLocalMatchGetInfosResult(
                   entries: <LocalMatchSongEntry>[
-                    LocalMatchSongEntry(songInfo: songInfo, rootPath: tree.uri),
+                    LocalMatchSongEntry(
+                      songInfo: songInfo,
+                      rootPath: tree.uri,
+                      safRelativePath: 'Album/song.mp3',
+                    ),
                   ],
                   errors: const <String>[],
                   cancelled: false,
@@ -616,14 +723,23 @@ void main() {
             }) async {
               final LyricsSaveOutcome outcome = await lyricsPersistencePort!
                   .saveText(
-                    request: LyricsSaveRequest(
-                      songInfo: entries.single.songInfo,
+                    target: LyricsSavePlanner.planLocalMatch(
+                      directoryMode: options.saveMode,
+                      fileNameMode: options.fileNameMode,
+                      localInfo: entries.single.songInfo,
+                      songRootPath: entries.single.rootPath,
+                      safRelativePath: entries.single.safRelativePath,
+                      saveRootPath: options.saveRootPath,
+                      songTreeLabel: options.songTreeLabel,
+                      saveTreeLabel: options.saveTreeLabel,
+                      lyricsInfo: null,
+                      allowLyricsPlaceholder: false,
                       lyricLangs: options.langs,
                       lyricsFormat: options.lyricsFormat,
                       fileNameFormat:
                           config?.lyrics.fileNameFormat ??
                           ConfigDefaults.current.lyrics.fileNameFormat,
-                    ),
+                    ).target!,
                     text: '[00:00.000]歌词',
                   );
               final LocalMatchingStatus status = LocalMatchingStatus(
@@ -707,6 +823,7 @@ void main() {
                       ),
                       rootPath: songTree.uri,
                       displayPath: '内部存储/Album/song.mp3',
+                      safRelativePath: 'Album/song.mp3',
                     ),
                   ],
                   errors: const <String>[],
@@ -760,6 +877,7 @@ void main() {
             title: 'One',
           ),
           rootPath: tree.uri,
+          safRelativePath: 'one.mp3',
         ),
         LocalMatchSongEntry(
           songInfo: SongInfo(
@@ -769,6 +887,7 @@ void main() {
             title: 'Two',
           ),
           rootPath: tree.uri,
+          safRelativePath: 'two.mp3',
         ),
       ];
       final _FakeLocalMatchInputPicker picker = _FakeLocalMatchInputPicker(
@@ -921,6 +1040,38 @@ void main() {
     });
   });
 
+  testWidgets('窄视口最低匹配度控件提供48dp命中区和语义名称', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(390, 844)),
+          child: Scaffold(
+            body: LocalMatchMinScoreControl(
+              value: 50,
+              enabled: true,
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final Finder buttonsFinder = find.byType(IconButton);
+    final List<IconButton> buttons = tester
+        .widgetList<IconButton>(buttonsFinder)
+        .toList(growable: false);
+    expect(buttons, hasLength(2));
+    expect(buttons.map((IconButton button) => button.tooltip), <String>[
+      '降低最低匹配度',
+      '提高最低匹配度',
+    ]);
+    expect(tester.getSize(buttonsFinder.at(0)), const Size(48, 48));
+    expect(tester.getSize(buttonsFinder.at(1)), const Size(48, 48));
+  });
+
   group('LocalMatchPage', () {
     testWidgets('紧凑状态摘要在窄宽和长进度文本下保持可布局', (WidgetTester tester) async {
       _setTestViewport(tester, const Size(360, 800));
@@ -941,7 +1092,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('zh'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SizedBox(
@@ -1567,9 +1718,13 @@ void main() {
           .single
           .id;
 
-      await tester.tap(
-        find.byKey(ValueKey<String>('local_match_row_more_$itemId')),
+      final Finder moreButton = find.byKey(
+        ValueKey<String>('local_match_row_more_$itemId'),
       );
+      expect(tester.getSize(moreButton), const Size(48, 48));
+      expect(tester.widget<IconButton>(moreButton).tooltip, '更多队列操作');
+
+      await tester.tap(moreButton);
       await tester.pumpAndSettle();
 
       expect(find.text('在搜索中打开'), findsOneWidget);
@@ -2061,7 +2216,7 @@ Widget _buildTestApp(
     child: MaterialApp(
       locale: locale,
       scaffoldMessengerKey: scaffoldMessengerKey,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: const Scaffold(body: LocalMatchPage()),
     ),
@@ -2075,6 +2230,7 @@ ProviderContainer _createContainer({
   _StubAndroidSafLocalMatchGetInfosUseCase? androidGetInfosUseCase,
   _StubLocalMatchUseCase? localMatchUseCase,
   _FakeAndroidSafTreePort? treePort,
+  AndroidSafTreeOperations? treeOperations,
   _FakeAndroidSafContentPort? contentPort,
   AutoFetchUseCase? autoFetchUseCase,
   _FakeLocalMatchMediaGateway? mediaGateway,
@@ -2114,6 +2270,8 @@ ProviderContainer _createContainer({
         autoFetchUseCaseProvider.overrideWithValue(autoFetchUseCase),
       localMatchDependenciesProvider.overrideWithValue(
         LocalMatchDependencies(
+          androidSafTreeOperations:
+              treeOperations ?? AndroidSafTreeOperations(),
           configRepository: configRepository,
           capability: capability,
           inputPicker: picker,
@@ -2127,20 +2285,8 @@ ProviderContainer _createContainer({
           pathOpener: pathOpener,
           mediaGateway: resolvedMediaGateway,
           dragDropPort: const DragDropPortImpl(),
-          androidLyricsPersistenceFactory:
-              (
-                AndroidSafTreeToken songTree,
-                AndroidSafTreeToken? saveTree,
-                LocalMatchSaveMode saveMode,
-              ) => AndroidSafLyricsSavePersistence(
-                treePort: resolvedTreePort,
-                treeUri: songTree.uri,
-                saveMode: saveMode,
-                saveTreeUri: saveTree?.uri,
-                // 与生产实现保持一致：显示名缺失时留空，绝不回退成 `content://` URI。
-                treeLabel: songTree.displayName ?? '',
-                saveTreeLabel: saveTree?.displayName ?? '',
-              ),
+          androidLyricsPersistenceFactory: () =>
+              AndroidSafLyricsSavePersistence(treePort: resolvedTreePort),
           openInSearch: openInSearch ?? (_, _) async {},
         ),
       ),
@@ -2342,12 +2488,18 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('LocalMatch 测试场景不支持读取歌单');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('LocalMatch 测试场景不支持候选歌词列表');
   }
 
@@ -2355,12 +2507,18 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     throw UnsupportedError('LocalMatch 测试场景不支持歌词解析');
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('LocalMatch 测试场景不支持读取歌词');
   }
 }
@@ -2486,17 +2644,20 @@ class _StubLocalMatchGetInfosUseCase extends LocalMatchGetInfosUseCase {
 
 class _StubAndroidSafLocalMatchGetInfosUseCase
     extends AndroidSafLocalMatchGetInfosUseCase {
-  _StubAndroidSafLocalMatchGetInfosUseCase({this.resultBuilder})
-    : super(
-        treePort: _FakeAndroidSafTreePort(),
-        contentPort: _FakeAndroidSafContentPort(),
-        audioMetadataPort: _FakeAndroidSafAudioMetadataPort(),
-      );
+  _StubAndroidSafLocalMatchGetInfosUseCase({
+    this.resultBuilder,
+    this.waitBeforeResult,
+  }) : super(
+         treePort: _FakeAndroidSafTreePort(),
+         contentPort: _FakeAndroidSafContentPort(),
+         audioMetadataPort: _FakeAndroidSafAudioMetadataPort(),
+       );
 
   final AndroidSafLocalMatchGetInfosResult Function(
     AndroidSafTreeToken rootTree,
   )?
   resultBuilder;
+  final Future<void> Function(LocalMatchCancellationToken?)? waitBeforeResult;
 
   @override
   Future<AndroidSafLocalMatchGetInfosResult> run({
@@ -2507,6 +2668,7 @@ class _StubAndroidSafLocalMatchGetInfosUseCase
     LocalMatchSongEntryBatchCallback? onEntries,
     bool collectEntries = true,
   }) async {
+    await waitBeforeResult?.call(cancellationToken);
     onProgress?.call(
       const LocalMatchGetInfosProgress(text: '遍历文件...', value: 1, maxValue: 1),
     );
@@ -2670,22 +2832,18 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
       <String, List<AndroidSafTreeEntry>>{};
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
+    int chunkSize = 128,
+  }) async* {
     final List<AndroidSafTreeEntry> entries =
         childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
-    final int end = offset + limit < entries.length
-        ? offset + limit
-        : entries.length;
-    return AndroidSafTreePage(
-      entries: offset >= entries.length
-          ? const <AndroidSafTreeEntry>[]
-          : entries.sublist(offset, end),
-      nextOffset: end < entries.length ? end : null,
-    );
+    for (int offset = 0; offset < entries.length; offset += chunkSize) {
+      yield entries.sublist(
+        offset,
+        (offset + chunkSize).clamp(0, entries.length),
+      );
+    }
   }
 
   @override
@@ -2697,6 +2855,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) async {
     return AndroidSafTreeToken(uri: initialUri ?? 'content://tree/root');
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}

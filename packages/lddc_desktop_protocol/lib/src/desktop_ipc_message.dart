@@ -81,8 +81,8 @@ final class DesktopClientInfo {
     final Object? nameRaw = extra.remove('name');
     final Object? versionRaw = extra.remove('ver');
     return DesktopClientInfo(
-      name: nameRaw?.toString(),
-      version: versionRaw?.toString(),
+      name: _readNullableString(nameRaw, 'info.name'),
+      version: _readNullableString(versionRaw, 'info.ver'),
       extra: Map<String, Object?>.unmodifiable(extra),
     );
   }
@@ -518,12 +518,7 @@ final class DesktopIpcMessageCodec {
   }
 
   static String? _readOptionalString(Map<String, Object?> json, String key) {
-    final Object? raw = json[key];
-    return switch (raw) {
-      null => null,
-      String value => value,
-      _ => null,
-    };
+    return _readNullableString(json[key], key);
   }
 
   static Object? _readOptionalTrack(Map<String, Object?> json, String key) {
@@ -535,4 +530,12 @@ final class DesktopIpcMessageCodec {
       _ => throw FormatException('桌面 IPC track 字段类型错误：$raw'),
     };
   }
+}
+
+String? _readNullableString(Object? raw, String fieldName) {
+  return switch (raw) {
+    null => null,
+    String value => value,
+    _ => throw FormatException('桌面 IPC 可选字符串字段类型错误：$fieldName'),
+  };
 }

@@ -27,12 +27,12 @@ class PickerPendingRequestRegistryTest {
         assertEquals(firstAudio, registry.takeAudio())
 
         val firstSaveResult = RecordingMethodResult()
-        val firstSave = PendingSaveTextFile(firstSaveResult, byteArrayOf(1), "demo.lrc")
+        val firstSave = PendingSaveTextFile(firstSaveResult, "demo.lrc")
         val secondSaveResult = RecordingMethodResult()
         assertTrue(registry.beginSave(firstSave))
         assertFalse(
             registry.beginSave(
-                PendingSaveTextFile(secondSaveResult, byteArrayOf(2), "other.lrc"),
+                PendingSaveTextFile(secondSaveResult, "other.lrc"),
             ),
         )
         assertEquals("busy", secondSaveResult.errorCode)
@@ -53,7 +53,7 @@ class PickerPendingRequestRegistryTest {
         val save = RecordingMethodResult()
         registry.beginTree(tree)
         registry.beginAudio(audio)
-        registry.beginSave(PendingSaveTextFile(save, byteArrayOf(), "demo.lrc"))
+        registry.beginSave(PendingSaveTextFile(save, "demo.lrc"))
 
         registry.completeDestroyedRequests()
 
@@ -74,7 +74,7 @@ class PickerPendingRequestRegistryTest {
         val save = RecordingMethodResult()
         registry.beginTree(throwingTree)
         registry.beginAudio(audio)
-        registry.beginSave(PendingSaveTextFile(save, byteArrayOf(), "demo.lrc"))
+        registry.beginSave(PendingSaveTextFile(save, "demo.lrc"))
 
         registry.completeDestroyedRequests()
 

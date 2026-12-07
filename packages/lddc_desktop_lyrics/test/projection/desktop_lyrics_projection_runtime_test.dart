@@ -90,6 +90,33 @@ void main() {
         '欢迎使用LDDC桌面歌词',
         'Welcome',
       ]);
+      expect(runtime.hasRenderablePanelContent, isTrue);
+    });
+
+    test('面板播放资格在内容变更时预计算，不构建逐帧播放计划', () {
+      final DesktopLyricsProjectionRuntime runtime =
+          DesktopLyricsProjectionRuntime();
+      expect(runtime.hasRenderablePanelContent, isFalse);
+
+      runtime
+        ..bindScene(_buildScene())
+        ..updatePanelStyle(
+          DesktopLyricsProjectionStyle(enabledLangs: <String>['orig', 'ts']),
+        );
+      expect(runtime.hasRenderablePanelContent, isTrue);
+
+      runtime
+        ..bindScene(
+          DesktopLyricsSceneDocument(
+            mode: DesktopLyricsSceneMode.staticText,
+            selectedLangs: const <String>['orig'],
+            langOrder: const <String>['orig'],
+            durationMs: null,
+            staticDisplayLines: const <String>[' ', '[00:00.00]'],
+          ),
+        )
+        ..updatePanelStyle(DesktopLyricsProjectionStyle());
+      expect(runtime.hasRenderablePanelContent, isFalse);
     });
 
     test('floating 和 panel 在同一时刻对齐同一 active 行', () {

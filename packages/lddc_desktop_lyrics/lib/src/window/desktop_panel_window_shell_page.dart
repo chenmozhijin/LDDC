@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../logging/desktop_lyrics_logger.dart';
 
 import '../projection/desktop_lyrics_projection_runtime.dart';
@@ -318,13 +318,18 @@ class DesktopPanelWindowShellPageState
 
   bool _shouldTickPlayback() {
     final DesktopPanelContentState? content = _content;
-    return content != null &&
-        (_surface?.visible ?? false) &&
-        content.snapshot.anchor.isPlaying &&
-        _resolvePanelRenderPlan(
-              _playbackTicker.estimatedPlaybackTimeMsNotifier.value,
-            ) !=
-            null;
+    if (content == null ||
+        content.sceneDocument == null ||
+        !(_surface?.visible ?? false) ||
+        !content.snapshot.anchor.isPlaying ||
+        !_lyricsRuntime.hasRenderablePanelContent) {
+      return false;
+    }
+    final DesktopSceneRef? sceneRef = content.snapshot.sceneRef;
+    final String? anchorSceneId = content.snapshot.anchor.sceneId;
+    return sceneRef == null ||
+        anchorSceneId == null ||
+        sceneRef.sceneId == anchorSceneId;
   }
 
   int _currentPlaybackTimeMs() {

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../http_transport.dart';
+import '../../network/request_cancellation.dart';
 import 'lrclib_http_transport.dart';
 import 'ne_http_transport.dart';
 import 'qm_http_transport.dart';
@@ -35,6 +37,11 @@ class QmHttpTransportAdapter implements QmHttpTransport {
         statusCode: response.statusCode,
         body: response.body,
       );
+    } on RequestCancelledException {
+      // 保留控制流类型，使注册重试不会把主动取消误判成临时网络故障。
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } catch (error) {
       if (error is Error) {
         rethrow;

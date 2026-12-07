@@ -7,6 +7,8 @@ import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 enum LyricsUiTextKey {
   formatLabel,
   offsetLabel,
+  offsetDecreaseTooltip,
+  offsetIncreaseTooltip,
   languageTypeSummary,
   cancelTranslation,
   translating,
@@ -78,6 +80,8 @@ String _zhHansLyricsText(LyricsUiTextKey key, LyricsUiTextArguments arguments) {
   return switch (key) {
     LyricsUiTextKey.formatLabel => '歌词格式',
     LyricsUiTextKey.offsetLabel => '偏移',
+    LyricsUiTextKey.offsetDecreaseTooltip => '减少歌词时间偏移 100 毫秒',
+    LyricsUiTextKey.offsetIncreaseTooltip => '增加歌词时间偏移 100 毫秒',
     LyricsUiTextKey.languageTypeSummary =>
       '${arguments.language}（${arguments.type}）',
     LyricsUiTextKey.cancelTranslation => '取消翻译',

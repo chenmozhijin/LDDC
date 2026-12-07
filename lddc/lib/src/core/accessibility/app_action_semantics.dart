@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 原生 UI 自动化与读屏共同使用的稳定控件标识。
 ///
@@ -32,6 +32,8 @@ abstract final class AppSemanticsIdentifiers {
   static const String localMatchStart = 'lddc.local_match.start_or_cancel';
 
   static const String batchPickFiles = 'lddc.batch_convert.pick_files';
+  static const String batchToggleControls =
+      'lddc.batch_convert.toggle_controls';
   static const String batchPickDirectories =
       'lddc.batch_convert.pick_directories';
   static const String batchSaveRoot = 'lddc.batch_convert.select_save_root';
@@ -39,6 +41,7 @@ abstract final class AppSemanticsIdentifiers {
 
   static const String settingsOpenLogDirectory =
       'lddc.settings.open_log_directory';
+  static const String settingsSafRelease = 'lddc.settings.release_saf_tree';
 
   static const String searchDropRegion = 'lddc.search.drop_region';
   static const String openLyricsDropRegion = 'lddc.open_lyrics.drop_region';
@@ -66,10 +69,12 @@ abstract final class AppSemanticsIdentifiers {
     localMatchSaveRoot,
     localMatchStart,
     batchPickFiles,
+    batchToggleControls,
     batchPickDirectories,
     batchSaveRoot,
     batchStart,
     settingsOpenLogDirectory,
+    settingsSafRelease,
     searchDropRegion,
     openLyricsDropRegion,
     localMatchDropRegion,

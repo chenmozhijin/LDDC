@@ -80,6 +80,47 @@ void main() {
       expect(fdPort.closedFds, <int>[10]);
     });
 
+    test('TagLib 会话关闭失败时仍关闭 SAF fd 并保留原错误', () async {
+      final failure = StateError('TagLib 会话关闭失败');
+      final fdPort = _FakeAndroidSafFdPort(
+        opened: const AndroidSafOpenedFileDescriptor(fileDescriptor: 12),
+      );
+      final session = _FakeTaglibBackendSession(closeError: failure);
+      final reader = AndroidSafAudioMetadataReader(
+        safFdPort: fdPort,
+        taglibBackend: _FakeTaglibBackend(session),
+      );
+
+      await expectLater(
+        reader.readMetadata(uri: 'content://doc/song', nameHint: null),
+        throwsA(same(failure)),
+      );
+      expect(session.closed, isTrue);
+      expect(fdPort.closedFds, <int>[12]);
+    });
+
+    test('读取和会话关闭都失败时仍关闭 fd，并报告读取错误', () async {
+      final readFailure = StateError('TagLib 读取失败');
+      final fdPort = _FakeAndroidSafFdPort(
+        opened: const AndroidSafOpenedFileDescriptor(fileDescriptor: 13),
+      );
+      final session = _FakeTaglibBackendSession(
+        readBasicTagsError: readFailure,
+        closeError: StateError('TagLib 会话关闭失败'),
+      );
+      final reader = AndroidSafAudioMetadataReader(
+        safFdPort: fdPort,
+        taglibBackend: _FakeTaglibBackend(session),
+      );
+
+      await expectLater(
+        reader.readMetadata(uri: 'content://doc/song', nameHint: null),
+        throwsA(same(readFailure)),
+      );
+      expect(session.closed, isTrue);
+      expect(fdPort.closedFds, <int>[13]);
+    });
+
     test('closeFd 失败不覆盖成功读取结果', () async {
       final _FakeAndroidSafFdPort fdPort = _FakeAndroidSafFdPort(
         opened: const AndroidSafOpenedFileDescriptor(fileDescriptor: 11),
@@ -168,12 +209,14 @@ final class _FakeTaglibBackendSession implements TaglibBackendSession {
     this.audioProperties,
     PropertyMap? propertyMap,
     this.readBasicTagsError,
+    this.closeError,
   }) : propertyMap = propertyMap ?? PropertyMap.empty();
 
   final BasicTags tags;
   final AudioProperties? audioProperties;
   final PropertyMap propertyMap;
   final Object? readBasicTagsError;
+  final Object? closeError;
   bool closed = false;
 
   @override
@@ -194,6 +237,8 @@ final class _FakeTaglibBackendSession implements TaglibBackendSession {
   @override
   void close() {
     closed = true;
+    final error = closeError;
+    if (error != null) throw error;
   }
 
   @override

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../../../core/config/config.dart';
@@ -15,6 +15,7 @@ import 'settings_data_helpers.dart';
 import 'settings_page_chrome.dart';
 import 'settings_reorderable_lists.dart';
 import 'settings_section_components.dart';
+import 'settings_saf_permissions.dart';
 
 // 这些方法需要访问 SettingsPageState 的滚动控制器、section key 和 ref。
 // 放在 extension 中可以让主页面类保持精简，同时通过显式导入看清依赖边界。
@@ -174,6 +175,32 @@ extension SettingsPageStateHelpers on SettingsPageState {
                     helperText: context.l10n.settingsDefaultSavePathHelper,
                     onSubmitted: controller.updateDefaultSavePath,
                   ),
+                  if (payload.defaultSaveRootAuthorizationRequired) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Semantics(
+                      liveRegion: true,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              context
+                                  .l10n
+                                  .settingsDefaultSaveRootAuthorizationRequired,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 12,
@@ -222,6 +249,13 @@ extension SettingsPageStateHelpers on SettingsPageState {
                 template: config.lyrics.fileNameFormat,
               ),
             ),
+            if (payload.showSafPermissions)
+              SettingsCard(
+                child: SettingsSafPermissions(
+                  payload: payload,
+                  controller: controller,
+                ),
+              ),
           ],
         );
       case SettingsSection.search:
@@ -650,7 +684,10 @@ extension SettingsPageStateHelpers on SettingsPageState {
                                 DropdownMenuItem<OpenAiProfile>(
                                   value: value,
                                   child: Text(
-                                    settingsOpenAiProfileLabel(value),
+                                    settingsOpenAiProfileLabel(
+                                      value,
+                                      context.l10n,
+                                    ),
                                   ),
                                 ),
                           )

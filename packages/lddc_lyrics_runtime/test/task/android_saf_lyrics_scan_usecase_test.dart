@@ -79,6 +79,14 @@ void main() {
         sources.map((SafDocumentSource source) => source.displayName),
         <String>['top.lrc', 'album.srt', 'disc.ass'],
       );
+      expect(
+        sources.map((source) => source.relativeDirectorySegments),
+        <List<String>>[
+          <String>[],
+          <String>['Album'],
+          <String>['Album', 'Disc 1'],
+        ],
+      );
 
       // 进度里能看到正在枚举的目录（根目录用树显示名）。
       expect(
@@ -92,7 +100,7 @@ void main() {
       expect(progress.last.scannedDirectoryCount, 3);
     });
 
-    test('分页枚举跟随 nextOffset 续页，并按 chunkSize 分批交付', () async {
+    test('同一目录会话连续返回分块，并按 chunkSize 分批交付', () async {
       const String rootUri = 'content://tree/root';
       const int totalCount = 5;
       final _FakeSafTreePort treePort = _FakeSafTreePort(
@@ -114,8 +122,10 @@ void main() {
           );
 
       expect(result.foundCount, totalCount);
-      // 每页 2 条 → 至少 3 次分页请求，说明真的跟着 nextOffset 续页。
-      expect(treePort.listChildrenPageCalls, greaterThanOrEqualTo(3));
+      // 单次订阅连续交付三块，只打开一次目录，结束后没有活动会话。
+      expect(treePort.deliveredChunkCount, greaterThanOrEqualTo(3));
+      expect(treePort.requestedUris, [rootUri]);
+      expect(treePort.activeSessions, 0);
       expect(
         chunks.expand((List<SafDocumentSource> chunk) => chunk),
         hasLength(totalCount),
@@ -190,6 +200,34 @@ void main() {
       expect(treePort.requestedUris, <String>[rootUri]);
     });
 
+    test('交付恰好一批后取消，不再拉取下一块且关闭会话', () async {
+      const rootUri = 'content://tree/root';
+      final treePort = _FakeSafTreePort(
+        pageSize: 64,
+        childrenByUri: {
+          rootUri: [
+            for (int i = 0; i < 129; i += 1)
+              _entry('content://doc/$i.lrc', '$i.lrc'),
+          ],
+        },
+      );
+      var cancelled = false;
+      final sources = <SafDocumentSource>[];
+      final result = await AndroidSafLyricsScanUseCase(treePort: treePort).run(
+        rootTree: const AndroidSafTreeToken(uri: rootUri),
+        recursive: true,
+        onChunk: (chunk) {
+          sources.addAll(chunk);
+          cancelled = true;
+        },
+        shouldCancel: () => cancelled,
+      );
+      expect(result.cancelled, isTrue);
+      expect(sources.length, 64);
+      expect(treePort.deliveredChunkCount, 1);
+      expect(treePort.activeSessions, 0);
+    });
+
     test('单个目录枚举失败只记录错误，不影响其余目录', () async {
       const String rootUri = 'content://tree/root';
       const String brokenUri = 'content://doc/broken';
@@ -253,11 +291,10 @@ void main() {
       expect(result.errors.single, contains('weird.lrc'));
     });
 
-    test('分页偏移不前进时记录错误并停止，不会原地死循环', () async {
+    test('读取后续块失败时保留已发现歌曲并关闭目录会话', () async {
       const String rootUri = 'content://tree/root';
       final _FakeSafTreePort treePort = _FakeSafTreePort(
-        // 固定返回 nextOffset=0：非法实现会让"跟随 nextOffset"的循环永远取同一页。
-        stuckNextOffset: 0,
+        failAfterFirstChunk: true,
         childrenByUri: <String, List<AndroidSafTreeEntry>>{
           rootUri: <AndroidSafTreeEntry>[
             _entry('content://doc/a.lrc', 'a.lrc'),
@@ -273,10 +310,10 @@ void main() {
           );
 
       expect(result.errors, hasLength(1));
-      expect(result.errors.single, contains('分页偏移未前进'));
-      // 首页仍然正常枚举：错误只影响续页。
+      expect(result.errors.single, contains('后续读取失败'));
       expect(result.foundCount, 1);
-      expect(treePort.listChildrenPageCalls, 1);
+      expect(treePort.deliveredChunkCount, 1);
+      expect(treePort.activeSessions, 0);
     });
 
     test('扩展名大小写不敏感，并与本地歌词输入白名单一致', () async {
@@ -374,62 +411,51 @@ AndroidSafTreeEntry _entry(
   );
 }
 
-/// 内存 SAF 目录树：按 `listChildrenPage` 契约分页返回，并支持注入枚举失败。
+/// 内存SAF目录树：单次订阅顺序交付块，并用finally记录资源释放。
 class _FakeSafTreePort implements AndroidSafTreePort {
   _FakeSafTreePort({
     required this.childrenByUri,
     this.pageSize = 128,
-    this.stuckNextOffset,
+    this.failAfterFirstChunk = false,
     Set<String>? failingUris,
   }) : failingUris = failingUris ?? const <String>{};
 
   final Map<String, List<AndroidSafTreeEntry>> childrenByUri;
 
-  /// 每次分页最多返回几条：用来强制走 `nextOffset` 续页分支。
-  ///
-  /// 真实端口对同一 limit 每次返回相同页大小，因此这里固定 pageSize，不按 limit
-  /// 收缩——否则后续页会一次性返回剩余条目，就验证不到"跟随 nextOffset"。
+  /// 用小块覆盖续读与背压，同时遵守消费者请求的chunkSize上限。
   final int pageSize;
 
-  /// 非空时固定返回该 nextOffset（用于验证非法端口不会让扫描原地死循环）。
-  final int? stuckNextOffset;
+  final bool failAfterFirstChunk;
+  int activeSessions = 0;
 
   /// 这些 URI 的枚举请求会抛 [Exception]，用于验证"错误收集但不中断"。
   final Set<String> failingUris;
 
   final List<String> requestedUris = <String>[];
-  int listChildrenPageCalls = 0;
+  int deliveredChunkCount = 0;
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    listChildrenPageCalls += 1;
+    int chunkSize = 128,
+  }) async* {
     requestedUris.add(uri);
-    if (failingUris.contains(uri)) {
-      throw Exception('枚举失败：$uri');
+    activeSessions += 1;
+    try {
+      if (failingUris.contains(uri)) {
+        throw Exception('枚举失败：$uri');
+      }
+      final List<AndroidSafTreeEntry> entries =
+          childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
+      final size = pageSize < chunkSize ? pageSize : chunkSize;
+      for (int offset = 0; offset < entries.length; offset += size) {
+        deliveredChunkCount += 1;
+        yield entries.sublist(offset, (offset + size).clamp(0, entries.length));
+        if (failAfterFirstChunk) throw Exception('后续读取失败');
+      }
+    } finally {
+      activeSessions -= 1;
     }
-    final List<AndroidSafTreeEntry> entries =
-        childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
-    final int? stuck = stuckNextOffset;
-    if (stuck != null) {
-      return AndroidSafTreePage(entries: entries, nextOffset: stuck);
-    }
-    if (offset >= entries.length) {
-      return AndroidSafTreePage(
-        entries: const <AndroidSafTreeEntry>[],
-        nextOffset: null,
-      );
-    }
-    final int end = offset + pageSize < entries.length
-        ? offset + pageSize
-        : entries.length;
-    return AndroidSafTreePage(
-      entries: entries.sublist(offset, end),
-      nextOffset: end < entries.length ? end : null,
-    );
   }
 
   @override
@@ -441,6 +467,9 @@ class _FakeSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}

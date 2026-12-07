@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:collection/collection.dart';
 
 import '../models/models.dart';
@@ -9,16 +11,8 @@ class LyricsLineMatcher {
   static final RegExp _sameLineCleanPattern = RegExp(r'[(（][^）)]*[）)]|\s+');
 
   /// 忽略括号内注释与空白后，判断两行歌词是否表达同一文本。
-  bool isSameLine(LyricsLine line1, LyricsLine line2) {
-    final String text1 = _lineText(line1);
-    final String text2 = _lineText(line2);
-    if (text1 == text2) {
-      return true;
-    }
-    final String cleaned1 = text1.replaceAll(_sameLineCleanPattern, '');
-    final String cleaned2 = text2.replaceAll(_sameLineCleanPattern, '');
-    return cleaned1 == cleaned2 && cleaned2.isNotEmpty;
-  }
+  bool isSameLine(LyricsLine line1, LyricsLine line2) =>
+      _sameLineKey(line1) == _sameLineKey(line2);
 
   /// 按来源规则和开始时间，为 [data1] 中的行寻找 [data2] 中的一对一匹配。
   ///
@@ -32,26 +26,24 @@ class LyricsLineMatcher {
     List<LyricsLine>? data3,
     Source? source,
   }) {
+    List<_IndexedLyricsLine> left = _indexLines(data1);
+    List<_IndexedLyricsLine> right = _indexLines(data2);
     if (source == Source.ne && data3 != null && data3.isNotEmpty) {
-      final Map<int, int> remainingMiddleMatches = findClosestMatch(
-        data3,
-        data2,
-        source: Source.ne,
-      );
+      final List<_IndexedLyricsLine> middle = _indexLines(data3);
+      final Map<int, int> middleMatches = _matchByTime(middle, right);
+      // Python 按逐行原文与译文的配对顺序消费同文行。为每种文本建立队列，
+      // 保留重复句的消费顺序，并省去为每行逐项扫描剩余配对。
+      final Map<String, Queue<int>> translationsByText = <String, Queue<int>>{};
+      for (final MapEntry<int, int> entry in middleMatches.entries) {
+        final String text = _sameLineKey(data3[entry.key]);
+        (translationsByText[text] ??= Queue<int>()).addLast(entry.value);
+      }
       final Map<int, int> matched = <int, int>{};
-      for (int leftIndex = 0; leftIndex < data1.length; leftIndex += 1) {
-        int? consumedMiddleIndex;
-        int? translatedIndex;
-        for (final MapEntry<int, int> entry in remainingMiddleMatches.entries) {
-          if (isSameLine(data1[leftIndex], data3[entry.key])) {
-            consumedMiddleIndex = entry.key;
-            translatedIndex = entry.value;
-            break;
-          }
-        }
-        if (consumedMiddleIndex != null) {
-          matched[leftIndex] = translatedIndex!;
-          remainingMiddleMatches.remove(consumedMiddleIndex);
+      for (final _IndexedLyricsLine original in left) {
+        final Queue<int>? translations =
+            translationsByText[_sameLineKey(original.line)];
+        if (translations != null && translations.isNotEmpty) {
+          matched[original.originalIndex] = translations.removeFirst();
         }
       }
       if (matched.isNotEmpty) {
@@ -59,8 +51,6 @@ class LyricsLineMatcher {
       }
     }
 
-    List<_IndexedLyricsLine> left = _indexLines(data1);
-    List<_IndexedLyricsLine> right = _indexLines(data2);
     if (source == Source.qm || source == Source.kg) {
       if (left.length == right.length) {
         return _samePositionMapping(left, right);
@@ -75,7 +65,20 @@ class LyricsLineMatcher {
         return _samePositionMapping(left, right);
       }
     }
+    return _matchByTime(left, right);
+  }
 
+  static String _sameLineKey(LyricsLine line) {
+    final String text = line.text;
+    // 方括号可以是歌词字面内容，按 Python 规则保留。清理后为空时只匹配原文完全相同的行。
+    final String cleaned = text.replaceAll(_sameLineCleanPattern, '');
+    return cleaned.isEmpty ? text : cleaned;
+  }
+
+  static Map<int, int> _matchByTime(
+    List<_IndexedLyricsLine> left,
+    List<_IndexedLyricsLine> right,
+  ) {
     final List<_IndexedLyricsLine> timedLeft = left
         .where((_IndexedLyricsLine item) => item.line.startMs != null)
         .toList(growable: false);
@@ -150,14 +153,6 @@ class LyricsLineMatcher {
       }
     }
     return matched;
-  }
-
-  static String _lineText(LyricsLine line) {
-    final StringBuffer buffer = StringBuffer();
-    for (final LyricsWord word in line.words) {
-      buffer.write(word.text);
-    }
-    return buffer.toString();
   }
 
   static List<_IndexedLyricsLine> _indexLines(List<LyricsLine> lines) {

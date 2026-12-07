@@ -28,8 +28,9 @@ class SearchAndroidSafBatchSaveLyricsUseCase {
   }) async {
     return SearchBatchSaveExecutor(
       lyricsApi: _lyricsApi,
-      persistencePort: _persistenceFactory(treeUri),
+      persistencePort: _persistenceFactory(),
     ).execute(
+      saveFolder: treeUri,
       songs: songs,
       langs: langs,
       lyricsFormat: lyricsFormat,

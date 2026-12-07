@@ -99,6 +99,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 真机上可以并排安装专用测试包，避免替换用户已有的 LDDC。
+            if (providers.gradleProperty("lddcIsolatedPlatformTest").orNull == "true") {
+                applicationIdSuffix = ".platformtest"
+            }
+        }
         release {
             // Release 包必须签名：优先正式 keystore，其次才是 CI 专用一次性签名。
             // 两者都没有时不回退 debug 签名，避免本地验证产物被误当作可分发安装包。

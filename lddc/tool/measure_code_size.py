@@ -35,14 +35,7 @@ class Change:
 
 def run_git(*args: str) -> list[str]:
     result = subprocess.run(
-        [
-            "git",
-            "-c",
-            "safe.directory=D:/yy/project/lyric/LDDC/LDDC-flutter",
-            "-C",
-            str(GIT_ROOT),
-            *args,
-        ],
+        ["git", "-C", str(GIT_ROOT), *args],
         check=True,
         text=True,
         stdout=subprocess.PIPE,

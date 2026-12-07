@@ -8,6 +8,124 @@ import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
 void main() {
   group('LyricsApi', () {
+    for (final method in [
+      'search',
+      'getSonglist',
+      'getLyricslist',
+      'getLyrics',
+    ]) {
+      test('E2取消后同键可立即重试：$method', () async {
+        final store = _InMemoryCacheStore();
+        final cache = CacheFacade(store: store);
+        final cloud = _WaiterCloudProvider();
+        final registry = LyricsSourceRegistry()..registerCloudProvider(cloud);
+        final api = LyricsApi(registry: registry, cache: cache);
+        final token = RequestCancellationToken();
+        Future<Object?>? restarted;
+        try {
+          final first = _invokeWaiterMethod(api, method, token);
+          final cancelled = expectLater(
+            first,
+            throwsA(isA<RequestCancelledException>()),
+          );
+          await cloud.started[0].future;
+          token.cancel();
+          await cancelled;
+          expect(cloud.tokens[0].isCancelled, isTrue);
+          restarted = _invokeWaiterMethod(
+            api,
+            method,
+            null,
+          ).then<Object?>((value) => value, onError: (Object error) => error);
+          // 只清空有限事件队列，让内存缓存的异步边界推进，不靠真实延时碰运气。
+          await pumpEventQueue();
+          expect(cloud.invocations, 2, reason: '新请求不能加入已取消但尚未返回的旧调用');
+          cloud.gates[1].complete();
+          expect(await restarted, isNot(isA<Exception>()));
+          cloud.gates[0].complete();
+          await cloud.ended[0].future;
+          await pumpEventQueue();
+          await _invokeWaiterMethod(api, method, null);
+          expect(cloud.invocations, 2, reason: '迟到旧调用不得清掉新调用的成功缓存');
+        } finally {
+          cloud.releaseAll();
+          await restarted;
+          await registry.close();
+          await cache.dispose();
+          token.dispose();
+        }
+      });
+
+      test('E2共享等待者取消隔离：$method', () async {
+        final cache = CacheFacade(store: _InMemoryCacheStore());
+        final cloud = _WaiterCloudProvider();
+        final registry = LyricsSourceRegistry()..registerCloudProvider(cloud);
+        final api = LyricsApi(registry: registry, cache: cache);
+        final firstToken = RequestCancellationToken();
+        final secondToken = RequestCancellationToken();
+        Future<Object?>? second;
+        try {
+          final first = _invokeWaiterMethod(api, method, firstToken);
+          final cancelled = expectLater(
+            first,
+            throwsA(isA<RequestCancelledException>()),
+          );
+          second = _invokeWaiterMethod(api, method, secondToken);
+          await cloud.started[0].future;
+          firstToken.cancel();
+          await cancelled;
+          expect(cloud.tokens.single.isCancelled, isFalse);
+          cloud.gates[0].complete();
+          await second;
+          expect(cloud.invocations, 1);
+          secondToken.cancel();
+          await _invokeWaiterMethod(api, method, null);
+          expect(cloud.invocations, 1);
+        } finally {
+          cloud.releaseAll();
+          await second;
+          await registry.close();
+          await cache.dispose();
+          firstToken.dispose();
+          secondToken.dispose();
+        }
+      });
+
+      test('E2最后等待者取消底层且不写缓存：$method', () async {
+        final store = _InMemoryCacheStore();
+        final cache = CacheFacade(store: store);
+        final cloud = _WaiterCloudProvider();
+        final registry = LyricsSourceRegistry()..registerCloudProvider(cloud);
+        final api = LyricsApi(registry: registry, cache: cache);
+        final firstToken = RequestCancellationToken();
+        final secondToken = RequestCancellationToken();
+        try {
+          final first = expectLater(
+            _invokeWaiterMethod(api, method, firstToken),
+            throwsA(isA<RequestCancelledException>()),
+          );
+          final second = expectLater(
+            _invokeWaiterMethod(api, method, secondToken),
+            throwsA(isA<RequestCancelledException>()),
+          );
+          await cloud.started[0].future;
+          firstToken.cancel();
+          secondToken.cancel();
+          await Future.wait([first, second]);
+          expect(cloud.tokens.single.isCancelled, isTrue);
+          cloud.gates[0].complete();
+          await cloud.ended[0].future;
+          await pumpEventQueue();
+          expect(store._entries, isEmpty);
+        } finally {
+          cloud.releaseAll();
+          await registry.close();
+          await cache.dispose();
+          firstToken.dispose();
+          secondToken.dispose();
+        }
+      });
+    }
     test('registry 批量注册原子提交，并拒绝覆盖已有 provider', () async {
       final LyricsSourceRegistry registry = LyricsSourceRegistry();
       final _FakeCloudProvider qm = _FakeCloudProvider(source: Source.qm);
@@ -490,7 +608,7 @@ void main() {
       final _FakeCloudProvider kg = _FakeCloudProvider(
         source: Source.kg,
         supportsLyricsList: true,
-        throwOnLyricsList: true,
+        lyricsListError: const LddcApiRequestException('候选歌词列表请求失败'),
       );
       final _FakeLocalProvider local = _FakeLocalProvider();
       registry.registerCloudProvider(kg);
@@ -514,6 +632,58 @@ void main() {
 
       await registry.close();
       await cache.dispose();
+    });
+
+    for (final error in [
+      RequestTimeoutException(const Duration(milliseconds: 1)),
+      const RequestCancelledException(),
+    ]) {
+      test('候选请求的 ${error.runtimeType} 不回退到直接取词', () async {
+        final cache = CacheFacade(store: _InMemoryCacheStore());
+        final provider = _FakeCloudProvider(
+          source: Source.kg,
+          lyricsListError: error,
+        );
+        final registry = LyricsSourceRegistry()
+          ..registerCloudProvider(provider);
+        addTearDown(cache.dispose);
+        addTearDown(registry.close);
+        final api = LyricsApi(registry: registry, cache: cache);
+
+        await expectLater(
+          api.resolveSongLyrics(
+            songInfo: const SongInfo(source: Source.kg, id: 'song-kg'),
+            autoSelect: false,
+          ),
+          throwsA(same(error)),
+        );
+        expect(provider.lyricslistCalls, error is TimeoutException ? 3 : 1);
+        expect(provider.lyricsCalls, 0);
+      });
+    }
+
+    test('空候选后直接取词失败只请求一次', () async {
+      const error = LddcApiRequestException('歌词请求失败');
+      final cache = CacheFacade(store: _InMemoryCacheStore());
+      final provider = _FakeCloudProvider(
+        source: Source.kg,
+        returnEmptyLyricsList: true,
+        lyricsError: error,
+      );
+      final registry = LyricsSourceRegistry()..registerCloudProvider(provider);
+      addTearDown(cache.dispose);
+      addTearDown(registry.close);
+      final api = LyricsApi(registry: registry, cache: cache);
+
+      await expectLater(
+        api.resolveSongLyrics(
+          songInfo: const SongInfo(source: Source.kg, id: 'song-kg'),
+          autoSelect: false,
+        ),
+        throwsA(same(error)),
+      );
+      expect(provider.lyricslistCalls, 1);
+      expect(provider.lyricsCalls, 1);
     });
 
     test('resolveSongLyrics 在候选列表为空时自动降级到 getLyrics', () async {
@@ -552,6 +722,86 @@ void main() {
   });
 }
 
+Future<Object?> _invokeWaiterMethod(
+  LyricsApi api,
+  String method,
+  RequestCancellationToken? token,
+) {
+  const song = SongInfo(source: Source.qm, id: 'waiter-song', title: 'Waiter');
+  const list = SongListInfo(
+    source: Source.qm,
+    type: SongListType.album,
+    id: 'waiter-list',
+    title: 'List',
+    imgUrl: '',
+    songCount: 1,
+    publishTimeS: null,
+    author: '',
+  );
+  return switch (method) {
+    'search' => api.search(
+      source: Source.qm,
+      keyword: 'waiter',
+      searchType: SearchType.song,
+      cancellationToken: token,
+    ),
+    'getSonglist' => api.getSonglist(list, cancellationToken: token),
+    'getLyricslist' => api.getLyricslist(song, cancellationToken: token),
+    'getLyrics' => api.getLyrics(info: song, cancellationToken: token),
+    _ => throw ArgumentError.value(method),
+  };
+}
+
+class _WaiterCloudProvider extends _FakeCloudProvider {
+  _WaiterCloudProvider() : super(source: Source.qm);
+  final started = List.generate(3, (_) => Completer<void>());
+  final gates = List.generate(3, (_) => Completer<void>());
+  final ended = List.generate(3, (_) => Completer<void>());
+  final tokens = <RequestCancellationToken>[];
+  int invocations = 0;
+
+  Future<T> _wait<T>(Future<T> Function() action) async {
+    final index = invocations++;
+    tokens.add(RequestCancellationToken.current!);
+    started[index].complete();
+    try {
+      await gates[index].future;
+      return await action();
+    } finally {
+      ended[index].complete();
+    }
+  }
+
+  void releaseAll() {
+    for (final gate in gates) {
+      if (!gate.isCompleted) gate.complete();
+    }
+  }
+
+  @override
+  Future<APIResultList<SourceAware>> search({
+    required String keyword,
+    required SearchType searchType,
+    int page = 1,
+    RequestCancellationToken? cancellationToken,
+  }) => _wait(
+    () => super.search(
+      keyword: keyword,
+      searchType: searchType,
+      page: page,
+      cancellationToken: cancellationToken,
+    ),
+  );
+  @override
+  Future<APIResultList<SongInfo>> getSonglist(SongListInfo info) =>
+      _wait(() => super.getSonglist(info));
+  @override
+  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo info) =>
+      _wait(() => super.getLyricslist(info));
+  @override
+  Future<Lyrics> getLyrics(Object info) => _wait(() => super.getLyrics(info));
+}
+
 class _FakeCloudProvider
     implements LyricsCloudSourceProvider, ClosableLyricsSourceProvider {
   _FakeCloudProvider({
@@ -559,7 +809,8 @@ class _FakeCloudProvider
     this.supportsLyricsList = true,
     this.returnEmptyLyrics = false,
     this.returnEmptyLyricsList = false,
-    this.throwOnLyricsList = false,
+    this.lyricsListError,
+    this.lyricsError,
     this.searchTimeoutsBeforeSuccess = 0,
     this.searchError,
     this.searchInfo,
@@ -575,7 +826,8 @@ class _FakeCloudProvider
   final bool supportsLyricsList;
   final bool returnEmptyLyrics;
   final bool returnEmptyLyricsList;
-  final bool throwOnLyricsList;
+  final Object? lyricsListError;
+  final Object? lyricsError;
   final int searchTimeoutsBeforeSuccess;
   final Object? searchError;
   final Object? searchInfo;
@@ -664,8 +916,8 @@ class _FakeCloudProvider
   @override
   Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
     lyricslistCalls += 1;
-    if (throwOnLyricsList) {
-      throw const LddcApiRequestException('候选歌词列表请求失败');
+    if (lyricsListError case final Object error) {
+      throw error;
     }
     if (returnEmptyLyricsList) {
       return APIResultList<LyricInfo>(
@@ -691,6 +943,9 @@ class _FakeCloudProvider
   @override
   Future<Lyrics> getLyrics(Object info) async {
     lyricsCalls += 1;
+    if (lyricsError case final Object error) {
+      throw error;
+    }
     final SongInfo songInfo = switch (info) {
       SongInfo value => value,
       LyricInfo value => value.songInfo,

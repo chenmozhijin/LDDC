@@ -51,9 +51,7 @@ final class SearchSaveCoordinator {
       langs: langs,
       lyricsFormat: lyricsFormat,
     );
-    return _fileSaveFactory(
-      folder,
-    ).saveText(request: plan.request!, text: text);
+    return _fileSaveFactory().saveText(target: plan.target!, text: text);
   }
 
   Future<SavedTextFileResult?> savePreviewToFile({

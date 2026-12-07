@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
@@ -7,6 +9,8 @@ import 'package:drift/drift.dart';
 import 'cache_store.dart';
 import 'cache_types.dart';
 import 'sqlite_exception_classifier.dart';
+
+part 'persistent_cache_limits.dart';
 
 /// 基于 sqlite 的持久缓存实现（drift 作为数据访问层）。
 ///
@@ -16,19 +20,37 @@ import 'sqlite_exception_classifier.dart';
 /// - `cacheVersion` 变化事务清理
 /// - 统计可观测（命中率、容量、版本重置次数等）
 class PersistentCacheStore extends CacheStore {
-  PersistentCacheStore({QueryExecutor? executor, this._executorFactory})
-    : _providedExecutor = executor;
+  PersistentCacheStore({
+    QueryExecutor? executor,
+    this._executorFactory,
+    this._corruptDatabaseRecovery,
+    this._limits = const PersistentCacheLimits(),
+  }) : _providedExecutor = executor;
 
   final QueryExecutor? _providedExecutor;
   final Future<QueryExecutor> Function()? _executorFactory;
+  final Future<QueryExecutor> Function(Object corruption)?
+  _corruptDatabaseRecovery;
+  final PersistentCacheLimits _limits;
+  int _evictionRevision = 0;
+
+  int get evictionRevision => _evictionRevision;
 
   _RawCacheDatabase? _db;
   bool _initialized = false;
   bool _disposed = false;
   Future<void>? _initializeFuture;
+  Future<void>? _corruptionRecoveryFuture;
 
-  final StreamController<CacheStats> _statsController =
-      StreamController<CacheStats>.broadcast();
+  final _statsWatchers = <String?, Set<MultiStreamController<CacheStats>>>{};
+  final _pausedStatsDirty = <MultiStreamController<CacheStats>>{};
+  final _dirtyStats = <String?>{};
+  Timer? _statsTimer;
+  Future<void>? _statsFlush;
+  Timer? _maintenanceTimer;
+  Future<void>? _maintenance;
+  bool _incrementalVacuum = false;
+  bool _needsVacuum = false;
   final Map<String, _RuntimeCounters> _namespaceCounters =
       <String, _RuntimeCounters>{};
   final _RuntimeCounters _globalCounters = _RuntimeCounters();
@@ -40,6 +62,10 @@ class PersistentCacheStore extends CacheStore {
   Future<void> initialize() async {
     if (_disposed) {
       throw StateError('PersistentCacheStore 已释放');
+    }
+    final recovery = _corruptionRecoveryFuture;
+    if (recovery != null) {
+      await recovery;
     }
     if (_initialized) {
       return;
@@ -60,6 +86,50 @@ class PersistentCacheStore extends CacheStore {
     }
   }
 
+  Future<bool> recoverIfCorrupt(Object error) async {
+    final recoveryCallback = _corruptDatabaseRecovery;
+    if (_disposed ||
+        recoveryCallback == null ||
+        !isCorruptCacheDatabaseError(error)) {
+      return false;
+    }
+    final active = _corruptionRecoveryFuture;
+    if (active != null) {
+      await active;
+      return true;
+    }
+    final recovery = _recoverCorruptDatabase(error, recoveryCallback);
+    _corruptionRecoveryFuture = recovery;
+    try {
+      await recovery;
+      return true;
+    } finally {
+      if (identical(_corruptionRecoveryFuture, recovery)) {
+        _corruptionRecoveryFuture = null;
+      }
+    }
+  }
+
+  Future<void> _recoverCorruptDatabase(
+    Object error,
+    Future<QueryExecutor> Function(Object) recoveryCallback,
+  ) async {
+    final database = _db;
+    _db = null;
+    _initialized = false;
+    _initializeFuture = null;
+    if (database != null) {
+      try {
+        await database.close();
+      } catch (_) {
+        // The corruption cause decides recovery, even if the damaged connection
+        // cannot finish its own close handshake.
+      }
+    }
+    final replacement = await recoveryCallback(error);
+    await _initializeExecutor(replacement, allowCorruptRecovery: false);
+  }
+
   Future<void> _initialize() async {
     final QueryExecutor? providedExecutor = _providedExecutor;
     final Future<QueryExecutor> Function()? executorFactory = _executorFactory;
@@ -68,6 +138,13 @@ class PersistentCacheStore extends CacheStore {
     }
     final QueryExecutor executor =
         providedExecutor ?? await executorFactory!.call();
+    await _initializeExecutor(executor, allowCorruptRecovery: true);
+  }
+
+  Future<void> _initializeExecutor(
+    QueryExecutor executor, {
+    required bool allowCorruptRecovery,
+  }) async {
     final _RawCacheDatabase database = _RawCacheDatabase(executor);
     _db = database;
     try {
@@ -80,14 +157,26 @@ class PersistentCacheStore extends CacheStore {
         throw StateError('PersistentCacheStore 已释放');
       }
       _initialized = true;
-      await _emitStats(namespace: null);
-    } catch (_) {
+      _scheduleMaintenance();
+    } catch (error, stackTrace) {
       if (identical(_db, database)) {
         _db = null;
       }
       _initialized = false;
-      await database.close();
-      rethrow;
+      try {
+        await database.close();
+      } catch (_) {
+        // Keep the opening error that determines whether cache recovery is safe.
+      }
+      final recovery = _corruptDatabaseRecovery;
+      if (allowCorruptRecovery &&
+          recovery != null &&
+          isCorruptCacheDatabaseError(error)) {
+        final replacement = await recovery(error);
+        await _initializeExecutor(replacement, allowCorruptRecovery: false);
+        return;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
     }
   }
 
@@ -116,7 +205,7 @@ LIMIT 1
         cacheVersion: cacheVersion,
         now: now,
       );
-      await _emitStats(namespace: namespace);
+      _markStatsDirty(namespace);
       return;
     }
 
@@ -127,7 +216,7 @@ LIMIT 1
         cacheVersion: cacheVersion,
         now: now,
       );
-      await _emitStats(namespace: namespace);
+      _markStatsDirty(namespace);
       return;
     }
 
@@ -144,7 +233,8 @@ LIMIT 1
         now: _nowMs(),
       );
     });
-    await _emitStats(namespace: namespace);
+    _scheduleMaintenance();
+    _markStatsDirty(namespace);
   }
 
   @override
@@ -171,7 +261,7 @@ LIMIT 1
     if (row == null) {
       counters.misses += 1;
       _globalCounters.misses += 1;
-      await _emitStats(namespace: namespace);
+      _markStatsDirty(namespace);
       return null;
     }
 
@@ -197,7 +287,7 @@ WHERE namespace = ?1 AND key_hash = ?2 AND key_debug = ?3
       }
       counters.misses += 1;
       _globalCounters.misses += 1;
-      await _emitStats(namespace: namespace);
+      _markStatsDirty(namespace);
       return null;
     }
 
@@ -226,7 +316,7 @@ WHERE namespace = ?1 AND key_hash = ?2 AND key_debug = ?3
       }
       counters.misses += 1;
       _globalCounters.misses += 1;
-      await _emitStats(namespace: namespace);
+      _markStatsDirty(namespace);
       return null;
     }
 
@@ -246,7 +336,7 @@ WHERE namespace = ?2 AND key_hash = ?3 AND key_debug = ?4
 
     counters.hits += 1;
     _globalCounters.hits += 1;
-    await _emitStats(namespace: namespace);
+    _markStatsDirty(namespace);
     return CacheStoreEntry(value: value, expiresAtMs: expiresAt);
   }
 
@@ -263,11 +353,39 @@ WHERE namespace = ?2 AND key_hash = ?3 AND key_debug = ?4
     }
     final int now = _nowMs();
     final int? expiresAt = ttl == null ? null : now + ttl.inMilliseconds;
-    final _EncodedPayload encoded = _encodePayload(value);
-    final String keyHash = _hashKey(key);
-    await _runWithBusyRetry(
-      () => _db!.customInsert(
-        '''
+    final keyBytes = _encodeStorageKey(key);
+    final _EncodedPayload encoded = _encodeForStorage(keyBytes.length, value);
+    final String keyHash = sha256.convert(keyBytes).toString();
+    final removed = await _runWithBusyRetry(
+      () => _db!.transaction(
+        () => _writeBounded(
+          namespace,
+          key,
+          keyHash,
+          keyBytes.length,
+          encoded,
+          now,
+          expiresAt,
+        ),
+      ),
+    );
+    _recordEvictions(removed);
+    final _RuntimeCounters counters = _countersFor(namespace);
+    counters.writes += 1;
+    _globalCounters.writes += 1;
+    _markStatsDirty(namespace);
+  }
+
+  Future<void> _upsertEntry(
+    String namespace,
+    String key,
+    String keyHash,
+    _EncodedPayload encoded,
+    int now,
+    int? expiresAt,
+  ) async {
+    await _db!.customInsert(
+      '''
 INSERT INTO $_entryTable (
   namespace, key_hash, key_debug, payload_type, payload_blob, payload_json,
   expires_at_ms, created_at_ms, updated_at_ms, accessed_at_ms, size_bytes
@@ -282,25 +400,20 @@ ON CONFLICT(namespace, key_hash) DO UPDATE SET
   accessed_at_ms = excluded.accessed_at_ms,
   size_bytes = excluded.size_bytes
 ''',
-        variables: <Variable>[
-          Variable<String>(namespace),
-          Variable<String>(keyHash),
-          Variable<String>(key),
-          Variable<String>(encoded.payloadType),
-          Variable<Uint8List>(encoded.payloadBlob),
-          Variable<String>(encoded.payloadJson),
-          Variable<int>(expiresAt),
-          Variable<int>(now),
-          Variable<int>(now),
-          Variable<int>(now),
-          Variable<int>(encoded.sizeBytes),
-        ],
-      ),
+      variables: <Variable>[
+        Variable<String>(namespace),
+        Variable<String>(keyHash),
+        Variable<String>(key),
+        Variable<String>(encoded.payloadType),
+        Variable<Uint8List>(encoded.payloadBlob),
+        Variable<String>(encoded.payloadJson),
+        Variable<int>(expiresAt),
+        Variable<int>(now),
+        Variable<int>(now),
+        Variable<int>(now),
+        Variable<int>(encoded.sizeBytes),
+      ],
     );
-    final _RuntimeCounters counters = _countersFor(namespace);
-    counters.writes += 1;
-    _globalCounters.writes += 1;
-    await _emitStats(namespace: namespace);
   }
 
   @override
@@ -311,11 +424,13 @@ ON CONFLICT(namespace, key_hash) DO UPDATE SET
     Duration? ttl,
   }) async {
     await initialize();
-    final String keyHash = _hashKey(key);
+    final keyBytes = _encodeStorageKey(key);
+    final String keyHash = sha256.convert(keyBytes).toString();
     Object? updatedValue;
     bool hadValue = false;
-    await _runWithBusyRetry(
+    final removed = await _runWithBusyRetry(
       () => _db!.transaction(() async {
+        hadValue = false;
         final QueryRow? row = await _db!
             .customSelect(
               '''
@@ -352,40 +467,23 @@ LIMIT 1
         if (!isSupportedCacheValue(updatedValue)) {
           throw ArgumentError.value(updatedValue, 'updatedValue', '缓存值类型不受支持');
         }
-        final _EncodedPayload encoded = _encodePayload(updatedValue);
+        final _EncodedPayload encoded = _encodeForStorage(
+          keyBytes.length,
+          updatedValue,
+        );
         final int? expiresAt = ttl == null ? null : now + ttl.inMilliseconds;
-        await _db!.customInsert(
-          '''
-INSERT INTO $_entryTable (
-  namespace, key_hash, key_debug, payload_type, payload_blob, payload_json,
-  expires_at_ms, created_at_ms, updated_at_ms, accessed_at_ms, size_bytes
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-ON CONFLICT(namespace, key_hash) DO UPDATE SET
-  key_debug = excluded.key_debug,
-  payload_type = excluded.payload_type,
-  payload_blob = excluded.payload_blob,
-  payload_json = excluded.payload_json,
-  expires_at_ms = excluded.expires_at_ms,
-  updated_at_ms = excluded.updated_at_ms,
-  accessed_at_ms = excluded.accessed_at_ms,
-  size_bytes = excluded.size_bytes
-''',
-          variables: <Variable>[
-            Variable<String>(namespace),
-            Variable<String>(keyHash),
-            Variable<String>(key),
-            Variable<String>(encoded.payloadType),
-            Variable<Uint8List>(encoded.payloadBlob),
-            Variable<String>(encoded.payloadJson),
-            Variable<int>(expiresAt),
-            Variable<int>(now),
-            Variable<int>(now),
-            Variable<int>(now),
-            Variable<int>(encoded.sizeBytes),
-          ],
+        return _writeBounded(
+          namespace,
+          key,
+          keyHash,
+          keyBytes.length,
+          encoded,
+          now,
+          expiresAt,
         );
       }),
     );
+    _recordEvictions(removed);
     final _RuntimeCounters counters = _countersFor(namespace);
     if (hadValue) {
       counters.hits += 1;
@@ -396,7 +494,7 @@ ON CONFLICT(namespace, key_hash) DO UPDATE SET
     }
     counters.writes += 1;
     _globalCounters.writes += 1;
-    await _emitStats(namespace: namespace);
+    _markStatsDirty(namespace);
     return updatedValue;
   }
 
@@ -419,8 +517,9 @@ WHERE namespace = ?1 AND key_hash = ?2 AND key_debug = ?3
       final _RuntimeCounters counters = _countersFor(namespace);
       counters.removals += removed;
       _globalCounters.removals += removed;
+      _scheduleMaintenance();
     }
-    await _emitStats(namespace: namespace);
+    _markStatsDirty(namespace);
   }
 
   @override
@@ -431,8 +530,9 @@ WHERE namespace = ?1 AND key_hash = ?2 AND key_debug = ?3
       final _RuntimeCounters counters = _countersFor(namespace);
       counters.removals += removed;
       _globalCounters.removals += removed;
+      _scheduleMaintenance();
     }
-    await _emitStats(namespace: namespace);
+    _markStatsDirty(namespace);
   }
 
   @override
@@ -461,11 +561,13 @@ GROUP BY namespace
         });
     if (removed.total > 0) {
       _globalCounters.removals += removed.total;
+      _scheduleMaintenance();
       for (final MapEntry<String, int> entry in removed.byNamespace.entries) {
         _countersFor(entry.key).removals += entry.value;
+        _markStatsDirty(entry.key);
       }
     }
-    await _emitStats(namespace: null);
+    _markStatsDirty(null);
   }
 
   @override
@@ -509,17 +611,38 @@ WHERE namespace = ?1
   }
 
   @override
-  Stream<CacheStats> watchStats({
-    String? namespace,
-    bool emitCurrent = true,
-  }) async* {
-    if (emitCurrent) {
-      yield await stats(namespace: namespace);
-    }
-    yield* _statsController.stream.where((CacheStats event) {
-      return event.namespace == namespace;
-    });
-  }
+  Stream<CacheStats> watchStats({String? namespace, bool emitCurrent = true}) =>
+      Stream<CacheStats>.multi((controller) {
+        if (_disposed) {
+          unawaited(controller.close());
+          return;
+        }
+        void attach() {
+          _statsWatchers.putIfAbsent(namespace, () => {}).add(controller);
+        }
+
+        void detach() {
+          final watchers = _statsWatchers[namespace];
+          watchers?.remove(controller);
+          _pausedStatsDirty.remove(controller);
+          if (watchers?.isEmpty ?? false) {
+            _statsWatchers.remove(namespace);
+            _dirtyStats.remove(namespace);
+          }
+        }
+
+        controller
+          ..onCancel = detach
+          ..onResume = () {
+            if (_pausedStatsDirty.remove(controller)) {
+              _markStatsDirty(namespace, includeGlobal: false);
+            }
+          };
+        attach();
+        if (emitCurrent) {
+          _markStatsDirty(namespace, includeGlobal: false);
+        }
+      });
 
   @override
   Future<void> dispose() async {
@@ -527,6 +650,17 @@ WHERE namespace = ?1
       return;
     }
     _disposed = true;
+    _maintenanceTimer?.cancel();
+    _maintenanceTimer = null;
+    _statsTimer?.cancel();
+    _statsTimer = null;
+    _dirtyStats.clear();
+    _pausedStatsDirty.clear();
+    final watchers = _statsWatchers.values.expand((items) => items).toList();
+    _statsWatchers.clear();
+    for (final controller in watchers) {
+      unawaited(controller.close());
+    }
     final Future<void>? activeInitialize = _initializeFuture;
     if (activeInitialize != null) {
       try {
@@ -535,7 +669,8 @@ WHERE namespace = ?1
         // 初始化失败路径已经负责关闭自己创建的数据库执行器。
       }
     }
-    await _statsController.close();
+    await _statsFlush;
+    await _maintenance;
     await _db?.close();
     _db = null;
     _initialized = false;
@@ -547,12 +682,29 @@ WHERE namespace = ?1
     await _runWithBusyRetry(
       () => _db!.customStatement('PRAGMA busy_timeout = 5000'),
     );
+    // 新库启用增量回收。既有库的模式由 SQLite 保留，避免启动时重写整个库。
+    final vacuumMode = await _db!
+        .customSelect('PRAGMA auto_vacuum')
+        .getSingle();
+    final autoVacuum = vacuumMode.data.values.single;
+    if (autoVacuum == 0) {
+      await _db!.customStatement('PRAGMA auto_vacuum = INCREMENTAL');
+      final mode = await _db!.customSelect('PRAGMA auto_vacuum').getSingle();
+      _incrementalVacuum = mode.data.values.single == 2;
+      _needsVacuum = !_incrementalVacuum;
+    } else {
+      _incrementalVacuum = autoVacuum == 2;
+    }
     await _runWithBusyRetry(
       () => _db!.customStatement('PRAGMA journal_mode = WAL'),
     );
     await _runWithBusyRetry(
       () => _db!.customStatement('PRAGMA synchronous = NORMAL'),
     );
+    // 自动检查点按 256 页触发，回收后 WAL 的保留目标为 2 MiB。
+    // 被其他读取连接固定住的 WAL 可以暂时超过该目标。
+    await _db!.customStatement('PRAGMA wal_autocheckpoint = 256');
+    await _db!.customStatement('PRAGMA journal_size_limit = 2097152');
   }
 
   Future<void> _createSchema() async {
@@ -587,6 +739,7 @@ ON $_entryTable (namespace, expires_at_ms)
 CREATE INDEX IF NOT EXISTS idx_cache_entries_namespace_accessed
 ON $_entryTable (namespace, accessed_at_ms)
 ''');
+    await _createUsageSchema();
   }
 
   Future<void> _upsertMeta({
@@ -620,19 +773,81 @@ WHERE namespace = ?1
     );
   }
 
-  Future<void> _emitStats({required String? namespace}) async {
-    if (_disposed || _statsController.isClosed) {
+  void _markStatsDirty(String? namespace, {bool includeGlobal = true}) {
+    if (_disposed || _statsWatchers.isEmpty) {
       return;
     }
-    final CacheStats scoped = await stats(namespace: namespace);
-    if (_disposed || _statsController.isClosed) {
+    _markStatsScope(namespace);
+    if (includeGlobal && namespace != null) {
+      _markStatsScope(null);
+    }
+    _scheduleStatsFlush();
+  }
+
+  void _markStatsScope(String? namespace) {
+    final watchers = _statsWatchers[namespace];
+    if (watchers == null) {
       return;
     }
-    _statsController.add(scoped);
-    if (namespace != null) {
-      final CacheStats global = await stats(namespace: null);
-      if (!_disposed && !_statsController.isClosed) {
-        _statsController.add(global);
+    for (final controller in watchers) {
+      if (controller.isPaused) {
+        // 暂停时只记一次失效，恢复时取最新快照，避免积压每次统计。
+        _pausedStatsDirty.add(controller);
+      } else {
+        _dirtyStats.add(namespace);
+      }
+    }
+  }
+
+  void _scheduleStatsFlush() {
+    if (_disposed ||
+        _statsTimer != null ||
+        _statsFlush != null ||
+        _dirtyStats.isEmpty) {
+      return;
+    }
+    // 合并已提交的变更。统计走单独的一次性任务，缓存读写不等待 COUNT/SUM。
+    _statsTimer = Timer(const Duration(milliseconds: 16), () {
+      _statsTimer = null;
+      _statsFlush = _flushStats().whenComplete(() {
+        _statsFlush = null;
+        _scheduleStatsFlush();
+      });
+    });
+  }
+
+  Future<void> _flushStats() async {
+    final scopes = _dirtyStats.toList(growable: false);
+    _dirtyStats.clear();
+    for (final namespace in scopes) {
+      if (_disposed) {
+        return;
+      }
+      final watchers = _statsWatchers[namespace];
+      if (watchers == null) {
+        continue;
+      }
+      try {
+        final snapshot = await stats(namespace: namespace);
+        if (!_disposed && identical(_statsWatchers[namespace], watchers)) {
+          for (final controller in watchers) {
+            if (controller.isPaused) {
+              _pausedStatsDirty.add(controller);
+            } else {
+              controller.add(snapshot);
+            }
+          }
+        }
+      } catch (error, stackTrace) {
+        if (!_disposed && identical(_statsWatchers[namespace], watchers)) {
+          for (final controller in watchers) {
+            if (controller.isPaused) {
+              _pausedStatsDirty.add(controller);
+            } else {
+              controller.addError(error, stackTrace);
+            }
+          }
+        }
       }
     }
   }
@@ -641,8 +856,11 @@ WHERE namespace = ?1
     return _namespaceCounters.putIfAbsent(namespace, _RuntimeCounters.new);
   }
 
-  _EncodedPayload _encodePayload(Object? value) {
+  _EncodedPayload _encodePayload(Object? value, int byteLimit) {
     if (value is Uint8List) {
+      if (value.length > byteLimit) {
+        throw const CacheCapacityExceeded();
+      }
       return _EncodedPayload(
         payloadType: 'bytes',
         // 缓存写入必须隔离调用方持有的 Uint8List；否则调用方在 await 后复用/修改原数组，
@@ -652,12 +870,16 @@ WHERE namespace = ?1
         sizeBytes: value.length,
       );
     }
-    final String json = jsonEncode(value);
+    // 编码器每次输出一个有界字节块，超额时直接停止，避免先生成完整 JSON。
+    final output = _CacheJsonSink(byteLimit);
+    JsonUtf8Encoder().startChunkedConversion(output)
+      ..add(value)
+      ..close();
     return _EncodedPayload(
       payloadType: 'json',
       payloadBlob: null,
-      payloadJson: json,
-      sizeBytes: utf8.encode(json).length,
+      payloadJson: utf8.decode(output.bytes.takeBytes()),
+      sizeBytes: output.length,
     );
   }
 
@@ -718,21 +940,12 @@ WHERE namespace = ?1
       try {
         return await operation();
       } on Object catch (error) {
-        if (!_isTransientSqliteBusy(error) || attempt >= delays.length) {
+        if (!isTransientSqliteBusyError(error) || attempt >= delays.length) {
           rethrow;
         }
         await Future<void>.delayed(delays[attempt]);
       }
     }
-  }
-
-  bool _isTransientSqliteBusy(Object error) {
-    if (isTransientSqliteBusyError(error)) {
-      return true;
-    }
-    final String message = error.toString().toLowerCase();
-    return message.contains('database is locked') ||
-        message.contains('database is busy');
   }
 }
 

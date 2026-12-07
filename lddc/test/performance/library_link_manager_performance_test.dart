@@ -2,13 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show FrameTiming;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc/src/core/library_link/library_link.dart';
 import 'package:lddc/src/features/library_link_manager/application/library_link_manager_page_controller.dart';
 import 'package:lddc/src/features/library_link_manager/application/library_link_manager_usecase.dart';
-import 'package:lddc/src/features/library_link_manager/presentation/library_link_manager_dependencies.dart';
+import 'package:lddc/src/features/library_link_manager/application/library_link_manager_dependencies.dart';
 import 'package:lddc/src/features/library_link_manager/presentation/library_link_manager_page.dart';
 import 'package:lddc/src/platform/files/app_file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,7 +42,7 @@ void main() {
           ),
         ],
         child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: const Scaffold(body: LibraryLinkManagerPage()),
         ),

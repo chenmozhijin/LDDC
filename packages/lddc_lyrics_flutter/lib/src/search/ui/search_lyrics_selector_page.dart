@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
 import '../../ui/search_ui_strings.dart';

@@ -59,6 +59,9 @@ $environmentNames = @(
   "LDDC_NATIVE_EVIDENCE_DIR",
   "LDDC_NATIVE_SYNC_DIR"
 )
+$ownershipModule = Join-Path $PSScriptRoot "windows_process_tree.ps1"
+. $ownershipModule
+$script:processOwnership = New-RunnerProcessOwnership
 $previousEnvironment = @{}
 foreach ($name in $environmentNames) {
   $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
@@ -123,7 +126,14 @@ function Wait-CoordinatedProcesses {
   $deadline = [DateTimeOffset]::UtcNow.AddSeconds($ScenarioTimeoutSeconds)
   $timedOut = $false
   $failureDeadline = $null
+  $nextProcessSample = [DateTimeOffset]::UtcNow
   while ($true) {
+    if ([DateTimeOffset]::UtcNow -ge $nextProcessSample) {
+      Register-RunnerOwnedProcesses `
+        -Ownership $script:processOwnership `
+        -Snapshot (Get-NativeProcessSnapshot)
+      $nextProcessSample = [DateTimeOffset]::UtcNow.AddSeconds(1)
+    }
     $FlutterProcess.Refresh()
     $DotnetProcess.Refresh()
     if ($FlutterProcess.HasExited -and $DotnetProcess.HasExited) {
@@ -150,6 +160,9 @@ function Wait-CoordinatedProcesses {
   }
   $FlutterProcess.WaitForExit()
   $DotnetProcess.WaitForExit()
+  Register-RunnerOwnedProcesses `
+    -Ownership $script:processOwnership `
+    -Snapshot (Get-NativeProcessSnapshot)
   return @{
     Flutter = $(if ($timedOut) { 124 } else { $FlutterProcess.ExitCode })
     Dotnet = $(if ($timedOut) { 124 } else { $DotnetProcess.ExitCode })
@@ -167,20 +180,40 @@ function Assert-PassingTrx {
 }
 
 function Add-RunnerCleanupEvidence {
-  param([Parameter(Mandatory = $true)][string]$Path)
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [Parameter(Mandatory = $true)][int]$BaselineChildProcessCount,
+    [Parameter(Mandatory = $true)][int]$FinalChildProcessCount
+  )
 
   $payload = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable
   if (-not $payload.capabilityEvidence.ContainsKey("resourceCleanup")) {
     $payload.capabilityEvidence["resourceCleanup"] = @()
   }
+  $cleanupAction = if ($FinalChildProcessCount -eq 0) {
+      "runner_owned_process_tree_closed"
+    } else {
+      "runner_owned_processes_remain"
+    }
   $payload.capabilityEvidence["resourceCleanup"] += @{
-    action = "flutter_test_process_and_native_automation_closed"
+    action = $cleanupAction
+    baselineChildProcessCount = $BaselineChildProcessCount
+    finalChildProcessCount = $FinalChildProcessCount
   }
   foreach ($section in @("baseline", "final", "thresholds")) {
     if (-not $payload.resources.ContainsKey($section)) {
       $payload.resources[$section] = @{}
     }
-    $payload.resources[$section]["childProcessCount"] = 0
+  }
+  $payload.resources["baseline"]["childProcessCount"] = $BaselineChildProcessCount
+  $payload.resources["final"]["childProcessCount"] = $FinalChildProcessCount
+  $payload.resources["thresholds"]["childProcessCount"] = 0
+  if ($FinalChildProcessCount -gt 0) {
+    $payload.steps += @{
+      step = "runner_process_cleanup"
+      success = $false
+      error = "$FinalChildProcessCount runner-owned child process(es) remain alive"
+    }
   }
   [IO.File]::WriteAllText(
     $Path,
@@ -209,6 +242,10 @@ try {
     $action = $entry.Action
     $flutterTarget = $entry.Target
     $method = $entry.Method
+    $script:processOwnership = New-RunnerProcessOwnership
+    $baselineRunnerChildProcessCount = @(
+      Get-RemainingRunnerProcesses -Ownership $script:processOwnership
+    ).Count
     $capabilitiesB64 = Resolve-CapabilityContract -Scenario $scenario
     $env:LDDC_IT_SCENARIO = $scenario
     $flutterJsonl = Join-Path $rawDir "$scenario.jsonl"
@@ -254,6 +291,9 @@ try {
       -WorkingDirectory $repoRoot `
       -PassThru `
       -NoNewWindow
+    Register-RunnerProcessRoots `
+      -Ownership $script:processOwnership `
+      -ProcessIds @($dotnetProcess.Id) | Out-Null
     $flutterProcess = $null
     try {
       $flutterProcess = Start-Process `
@@ -262,6 +302,9 @@ try {
         -WorkingDirectory $appRoot `
         -PassThru `
         -NoNewWindow
+      Register-RunnerProcessRoots `
+        -Ownership $script:processOwnership `
+        -ProcessIds @($flutterProcess.Id) | Out-Null
       $exitCodes = Wait-CoordinatedProcesses `
         -FlutterProcess $flutterProcess `
         -DotnetProcess $dotnetProcess
@@ -288,11 +331,13 @@ try {
     }
     Assert-PassingTrx -Path $trxPath
 
-    $remainingLddc = @(Get-Process -Name "lddc" -ErrorAction SilentlyContinue)
-    if ($remainingLddc.Count -gt 0) {
-      throw "$scenario 结束后残留 LDDC 进程: $($remainingLddc.Id -join ', ')"
-    }
-    Add-RunnerCleanupEvidence -Path $evidencePath
+    $remainingRunnerProcesses = @(
+      Stop-RemainingRunnerProcesses -Ownership $script:processOwnership
+    )
+    Add-RunnerCleanupEvidence `
+      -Path $evidencePath `
+      -BaselineChildProcessCount $baselineRunnerChildProcessCount `
+      -FinalChildProcessCount $remainingRunnerProcesses.Count
 
     $combinedExitCode = if ($exitCodes.Flutter -eq 0 -and $exitCodes.Dotnet -eq 0) { 0 } else { 1 }
     & python $normalizer `
@@ -328,9 +373,11 @@ try {
     exit $LASTEXITCODE
   }
 } finally {
-  $remainingLddc = @(Get-Process -Name "lddc" -ErrorAction SilentlyContinue)
-  foreach ($process in $remainingLddc) {
-    & taskkill.exe /PID $process.Id /T /F | Out-Null
+  $remainingRunnerProcesses = @(
+    Stop-RemainingRunnerProcesses -Ownership $script:processOwnership
+  )
+  if ($remainingRunnerProcesses.Count -gt 0) {
+    throw "Windows 平台测试仍有 $($remainingRunnerProcesses.Count) 个自有子进程未退出"
   }
   if (Test-Path -LiteralPath $sandboxRoot -PathType Container) {
     if (-not $sandboxRoot.StartsWith($sandboxParent + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {

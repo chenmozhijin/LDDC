@@ -17,3 +17,4 @@ workspace:
 dev_dependencies:
   analyzer: ^13.3.0
   test: ^1.31.1
+  yaml: ^3.1.4

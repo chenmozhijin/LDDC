@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: 3.47.3
+  FLUTTER_VERSION: '3.50.2'
 
 jobs:
   lyrics-service-compatibility:

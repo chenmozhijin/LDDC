@@ -316,6 +316,9 @@ void main() {
                 'lyric': '[0,1000](0,500,0)你(500,500,0)好',
               },
               'tlyric': <String, Object?>{'lyric': '[00:00.00]你好'},
+              'ytlrc': <String, Object?>{
+                'lyric': '[00:00.00]新译文甲\n[00:00.00]新译文乙',
+              },
               'romalrc': <String, Object?>{'lyric': '[00:00.00]ni hao'},
               'lrc': <String, Object?>{'lyric': '[00:00.00]你好'},
               'lyricUser': <String, Object?>{'nickname': '作词A'},
@@ -344,7 +347,12 @@ void main() {
       expect(lyrics.tags['by'], '作词A & 翻译B');
       expect(
         lyrics.data.keys,
-        containsAll(<String>['orig', 'ts', 'roma', 'orig_lrc']),
+        containsAll(<String>['orig', 'ts', 'ytlrc', 'roma', 'orig_lrc']),
+      );
+      expect(lyrics.data['ts']!.single.text, '你好');
+      expect(
+        lyrics.data['ytlrc']!.map((LyricsLine line) => line.text),
+        <String>['新译文甲', '新译文乙'],
       );
       expect(lyrics.types['orig'], LyricsType.verbatim);
     });

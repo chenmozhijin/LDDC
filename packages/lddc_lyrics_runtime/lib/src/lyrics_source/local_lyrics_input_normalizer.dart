@@ -144,7 +144,8 @@ class LocalLyricsInputNormalizer {
         normalizedPath.endsWith('.txt')) {
       return decodeUnknownEncoding(data);
     }
-    throw UnsupportedError('不支持的文件格式');
+    // 用户输入不受支持是可预期格式错误，页面应提示并恢复按钮状态。
+    throw FormatException('不支持的文件格式', path);
   }
 
   bool isQrc(List<int> data) => hasBytePrefix(data, qrcMagicHeader);

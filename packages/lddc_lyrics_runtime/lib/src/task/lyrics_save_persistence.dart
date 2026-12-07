@@ -1,25 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
-
-/// 歌词保存请求。
-class LyricsSaveRequest {
-  LyricsSaveRequest({
-    required this.songInfo,
-    required List<String> lyricLangs,
-    required this.lyricsFormat,
-    required this.fileNameFormat,
-  }) : lyricLangs = List<String>.unmodifiable(lyricLangs);
-
-  final SongInfo songInfo;
-  final List<String> lyricLangs;
-  final LyricsFormat lyricsFormat;
-  final String fileNameFormat;
-
-  /// 实际写入时使用的文件名模板，包含歌词格式扩展名。
-  String get resolvedFileNameFormat => '$fileNameFormat${lyricsFormat.ext}';
-}
+import 'file_save_target.dart';
 
 /// 歌词写入结果。
 ///
@@ -35,31 +17,22 @@ class LyricsSaveOutcome {
 
 /// 歌词写入端口。
 ///
-/// 由上层只传入“写什么”，由不同实现决定“写到哪里”。
+/// 由规划器决定“写到哪里”，端口只执行结果，不能再次格式化模板。
 abstract class LyricsSavePersistencePort {
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  const LyricsSavePersistencePort();
+
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   });
 
-  /// [path] 对应的可展示文本。
-  ///
-  /// 默认与 [path] 相同（桌面端本地路径本身就是可读文本）；安卓端由实现覆盖为
-  /// “授权树显示名/相对目录/文件名”，因为此时 [path] 是用户看不懂的
-  /// `content://…%2F…`，而展示层不允许再解析 URI。
-  String displayPathFor(LyricsSaveRequest request, String path) => path;
-
   Future<LyricsSaveOutcome> saveText({
-    required LyricsSaveRequest request,
+    required FileSaveTarget target,
     required String text,
   }) async {
-    final String path = await saveBytes(
-      request: request,
+    return saveBytes(
+      target: target,
       bytes: Uint8List.fromList(utf8.encode(text)),
-    );
-    return LyricsSaveOutcome(
-      path: path,
-      displayPath: displayPathFor(request, path),
     );
   }
 }
@@ -68,5 +41,5 @@ abstract class LyricsSavePersistencePort {
 ///
 /// 仅在上层需要复用统一保存策略做“跳过已存在歌词”判定时使用。
 abstract interface class LyricsSaveExistencePort {
-  Future<bool> exists({required LyricsSaveRequest request});
+  Future<bool> exists({required FileSaveTarget target});
 }

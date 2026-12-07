@@ -42,11 +42,46 @@ String convert2({
   final LyricsConvertOptions effectiveOptions =
       options ?? LyricsConvertOptions();
 
+  final Map<int, int> yrcMatches = <int, int>{};
+  final LyricsData? rawOrig = lyrics.data['orig'];
+  final LyricsData? ytlrc =
+      lyrics.data[LyricsLanguageRegistry.neteaseYrcTranslation];
+  if (langs.contains('ts') &&
+      lyrics.source == Source.ne &&
+      !LyricsLanguageRegistry.hasGeneratedTranslationLayer(lyrics) &&
+      rawOrig != null &&
+      ytlrc != null &&
+      ytlrc.isNotEmpty) {
+    // 以原始行首分组，避免负偏移把不同时间的行都截到 0。
+    final Map<int, List<int>> originalsByStart = <int, List<int>>{};
+    final Map<int, List<int>> translationsByStart = <int, List<int>>{};
+    for (final (int index, LyricsLine line) in rawOrig.indexed) {
+      if (line.startMs case final int start) {
+        (originalsByStart[start] ??= <int>[]).add(index);
+      }
+    }
+    for (final (int index, LyricsLine line) in ytlrc.indexed) {
+      if (line.startMs case final int start) {
+        (translationsByStart[start] ??= <int>[]).add(index);
+      }
+    }
+    for (final MapEntry<int, List<int>> entry in translationsByStart.entries) {
+      final List<int>? originals = originalsByStart[entry.key];
+      final List<int> translations = entry.value;
+      // 同时开始的行按轨内顺序配对。两边数量不同时，无法确定缺的是哪一行。
+      if (originals != null && originals.length == translations.length) {
+        for (int index = 0; index < originals.length; index += 1) {
+          yrcMatches[originals[index]] = translations[index];
+        }
+      }
+    }
+  }
   final _LyricsExportProjection projection = _selectLyricsForExport(
     lyrics: lyrics,
     requestedLangs: langs,
     configLangOrder: effectiveOptions.languageOrder,
     offsetMs: offsetMs,
+    useYrcTranslation: yrcMatches.isNotEmpty,
   );
 
   if (projection.langsOrder.isEmpty) {
@@ -60,12 +95,14 @@ String convert2({
   final Map<String, Map<int, int>> langsMapping = <String, Map<int, int>>{
     for (final String lang in projection.langsOrder)
       if (lang != 'orig' && lang != 'orig_lrc')
-        lang: _lyricsLineMatcher.findClosestMatch(
-          origLyrics,
-          projection.data[lang] ?? <LyricsLine>[],
-          data3: projection.data['orig_lrc'],
-          source: lyrics.source,
-        ),
+        lang: lang == 'ts' && yrcMatches.isNotEmpty
+            ? yrcMatches
+            : _lyricsLineMatcher.findClosestMatch(
+                origLyrics,
+                projection.data[lang]!,
+                data3: projection.data['orig_lrc'],
+                source: lyrics.source,
+              ),
   };
 
   LyricsFormat actualFormat = lyricsFormat;
@@ -135,8 +172,14 @@ _LyricsExportProjection _selectLyricsForExport({
   required List<String> requestedLangs,
   required List<String> configLangOrder,
   required int offsetMs,
+  required bool useYrcTranslation,
 }) {
   final MultiLyricsData normalizedData = _normalizeLddcTsData(lyrics.data);
+  if (useYrcTranslation) {
+    // 使用整条 YRC 译文轨。配对缺失的行由导出器留空。
+    normalizedData['ts'] =
+        lyrics.data[LyricsLanguageRegistry.neteaseYrcTranslation]!;
+  }
   final Set<String> requestedLangSet = requestedLangs.toSet();
   final List<String> langsOrder = <String>[];
   final Set<String> addedLangs = <String>{};
@@ -156,7 +199,10 @@ _LyricsExportProjection _selectLyricsForExport({
   final Set<String> workingLangs = <String>{
     ...langsOrder,
     if (normalizedData.containsKey('orig')) 'orig',
-    if (langsOrder.contains('orig_lrc')) 'orig_lrc',
+    // 网易云逐字原文需要逐行原文来匹配 tlyric，即使导出时只选了原文和译文。
+    if (langsOrder.contains('orig_lrc') ||
+        (lyrics.source == Source.ne && langsOrder.contains('ts')))
+      'orig_lrc',
   };
   final MultiLyricsData data = <String, LyricsData>{};
   for (final String lang in workingLangs) {
@@ -177,7 +223,9 @@ _LyricsExportProjection _selectLyricsForExport({
 MultiLyricsData _normalizeLddcTsData(Map<String, LyricsData> source) {
   final MultiLyricsData data = <String, LyricsData>{
     for (final MapEntry<String, LyricsData> entry in source.entries)
-      if (entry.key != 'LDDC_ts') entry.key: entry.value,
+      if (entry.key != 'LDDC_ts' &&
+          entry.key != LyricsLanguageRegistry.neteaseYrcTranslation)
+        entry.key: entry.value,
   };
   final LyricsData? lddcTs = source['LDDC_ts'];
   if (lddcTs != null) {

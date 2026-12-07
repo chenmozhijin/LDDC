@@ -33,7 +33,7 @@ void main() {
 
       await io.writeText(
         source: const LocalFileSource('a.lrc'),
-        target: const LocalFileTarget('a.srt'),
+        target: LocalFileTarget('a.srt'),
         text: 'x',
         allowOverwrite: false,
       );
@@ -47,6 +47,7 @@ void main() {
           treeUri: _treeUri,
           treeLabel: '内部存储',
           displayPath: '内部存储/a.lrc',
+          relativeDirectorySegments: <String>[],
         ),
       );
 
@@ -60,7 +61,7 @@ void main() {
       await io.writeText(
         source: const LocalFileSource('/cache/a.ass'),
         target: SafDocumentTarget(
-          target: const AndroidSafSaveTarget(
+          target: AndroidSafSaveTarget(
             treeUri: _treeUri,
             directorySegments: <String>['Album'],
             treeLabel: '内部存储',
@@ -138,7 +139,7 @@ void main() {
 
 SafDocumentTarget _safTarget(String fileName) {
   return SafDocumentTarget(
-    target: const AndroidSafSaveTarget(
+    target: AndroidSafSaveTarget(
       treeUri: _treeUri,
       directorySegments: <String>[],
       treeLabel: '内部存储',
@@ -177,7 +178,7 @@ class _FakeLocalFileIo implements BatchConvertFileIo {
   @override
   Future<void> writeText({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String text,
     required bool allowOverwrite,
   }) async {
@@ -185,7 +186,7 @@ class _FakeLocalFileIo implements BatchConvertFileIo {
   }
 
   @override
-  Future<bool?> targetExists(BatchConvertTarget target) async => false;
+  Future<bool?> targetExists(FileSaveTarget target) async => false;
 }
 
 class _FakeContentPort implements AndroidSafContentPort {
@@ -221,19 +222,20 @@ class _FakeTreePort implements AndroidSafTreePort {
       >[];
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
+    int chunkSize = 128,
+  }) async* {
     listCalls += 1;
     if (throwOnList) {
       throw StateError('permission denied');
     }
-    final List<AndroidSafTreeEntry> page = offset == 0
-        ? children
-        : const <AndroidSafTreeEntry>[];
-    return AndroidSafTreePage(entries: page, nextOffset: null);
+    for (int offset = 0; offset < children.length; offset += chunkSize) {
+      yield children.sublist(
+        offset,
+        (offset + chunkSize).clamp(0, children.length),
+      );
+    }
   }
 
   @override
@@ -260,6 +262,9 @@ class _FakeTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) {

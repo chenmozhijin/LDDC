@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../logging/desktop_lyrics_logger.dart';
 
 import '../models/desktop_style_models.dart';
@@ -50,6 +50,9 @@ class DesktopFloatingWindowGeometryCoordinator extends ChangeNotifier {
     required this.resolveSessionFontSize,
     DesktopLyricsLogger logger = const DesktopLyricsLogger(),
   }) : _logger = logger.child('floating-geometry');
+
+  // 浮窗用逻辑像素限制原生拖拽和程序写入的尺寸，为控制栏和歌词留出空间。
+  static const Size minimumSize = Size(320, 90);
 
   final bool Function() isMounted;
   final Future<void> Function(Rect bounds) setBounds;
@@ -326,7 +329,10 @@ class DesktopFloatingWindowGeometryCoordinator extends ChangeNotifier {
   }
 
   double _targetWindowHeight(DesktopFloatingFrameMetrics metrics) {
-    return metrics.preferredHeight + _controlChromeHeight;
+    return math.max(
+      metrics.preferredHeight + _controlChromeHeight,
+      minimumSize.height,
+    );
   }
 
   Future<bool> _enqueueFullBounds({
@@ -452,7 +458,7 @@ class DesktopFloatingWindowGeometryCoordinator extends ChangeNotifier {
 
   Future<Rect?> _resolveRequestBounds(_DesktopBoundsRequest request) async {
     if (request.kind != _DesktopBoundsRequestKind.layoutHeight) {
-      return request.bounds;
+      return _constrainBounds(request.bounds!);
     }
     final Rect? current = await awaitViewportStableBounds();
     if (current == null || !_requestIsCurrent(request)) {
@@ -460,11 +466,23 @@ class DesktopFloatingWindowGeometryCoordinator extends ChangeNotifier {
     }
     // 自动布局只拥有高度。位置和宽度必须在执行系统调用前从原生窗口读取，
     // 禁止旧歌词 revision 携带历史 Rect 覆盖用户刚完成的移动。
+    return _constrainBounds(
+      Rect.fromLTWH(
+        current.left,
+        current.top,
+        current.width,
+        request.targetHeight!,
+      ),
+    );
+  }
+
+  Rect _constrainBounds(Rect bounds) {
+    // 旧配置和触屏拖动都可能通过程序写入小于平台限制的尺寸。
     return Rect.fromLTWH(
-      current.left,
-      current.top,
-      current.width,
-      request.targetHeight!,
+      bounds.left,
+      bounds.top,
+      math.max(bounds.width, minimumSize.width),
+      math.max(bounds.height, minimumSize.height),
     );
   }
 

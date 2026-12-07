@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/src/render/desktop_lyrics_painter.dart';
 import 'package:lddc_desktop_lyrics/src/render/desktop_lyrics_perf_stats.dart';
@@ -43,6 +43,33 @@ void main() {
   });
 
   group('DesktopLinePictureCache', () {
+    test('逐出和关闭都会释放各自持有的原生缓存图像', () {
+      final cache = DesktopLinePictureCache(entryLimit: 1);
+      addTearDown(cache.dispose);
+      final first = _picture(Colors.cyan);
+      final second = _picture(Colors.red);
+      cache.runFrame<void>(_frame(1), () {
+        cache.resolveLinePicture(
+          familyKey: _family(cache, Object()),
+          variant: DesktopPictureCacheVariant.played,
+          createPicture: () => first,
+        );
+      });
+      expect(first.image.debugDisposed, isFalse);
+      cache.runFrame<void>(_frame(2), () {
+        cache.resolveLinePicture(
+          familyKey: _family(cache, Object()),
+          variant: DesktopPictureCacheVariant.played,
+          createPicture: () => second,
+        );
+      });
+      expect(first.image.debugDisposed, isTrue);
+      expect(second.image.debugDisposed, isFalse);
+
+      cache.dispose();
+      expect(second.image.debugDisposed, isTrue);
+    });
+
     test('优先逐出冷 family 中未使用的 variant', () {
       final DesktopLyricsPerfStats stats = DesktopLyricsPerfStats.instance;
       stats.reset();

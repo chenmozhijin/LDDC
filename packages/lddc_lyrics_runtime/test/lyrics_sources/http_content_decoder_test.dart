@@ -2,11 +2,38 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:test/test.dart';
 import '../support/internal_runtime_test_api.dart';
 
 void main() {
   group('decodeHttpBody', () {
+    final plain = Uint8List.fromList([
+      ...List.filled(16384, 65),
+      ...List.filled(16384, 66),
+    ]);
+    // Python brotli.compress(b'A' * 16384 + b'B' * 16384)，跨过两块解码输出。
+    final br = _hexToBytes('1bff7ff8a58284e2b1020081dc1b00736f0002');
+    for (final (encoding, encoded) in [
+      ('gzip', Uint8List.fromList(GZipEncoder().encode(plain))),
+      ('deflate', Uint8List.fromList(ZLibEncoder().encode(plain))),
+      ('br', br),
+      ('br, gzip', Uint8List.fromList(GZipEncoder().encode(br))),
+    ]) {
+      test('$encoding 解码后按预算保留正文', () {
+        expect(encoded.length, lessThan(plain.length - 1));
+        final headers = {'content-encoding': encoding};
+        expect(
+          decodeHttpBody(encoded, headers, maxBytes: plain.length),
+          orderedEquals(plain),
+        );
+        expect(
+          () => decodeHttpBody(encoded, headers, maxBytes: plain.length - 1),
+          throwsA(isA<HttpResponseTooLargeException>()),
+        );
+      });
+    }
+
     test('无 Content-Encoding 时直接返回原始数据', () {
       final Uint8List body = Uint8List.fromList(utf8.encode('plain-text'));
 

@@ -216,11 +216,8 @@ class AppStoragePaths implements AppStoragePathsPort {
       return env['LOCALAPPDATA'];
     }
     if (folderId == kWindowsKnownFolderDocuments) {
-      final String? profile = env['USERPROFILE'];
-      if (profile == null || profile.isEmpty) {
-        return null;
-      }
-      return p.Context(style: p.Style.windows).join(profile, 'Documents');
+      // 使用已有插件查询系统 Known Folder，尊重 OneDrive/管理员目录重定向。
+      return (await getApplicationDocumentsDirectory()).path;
     }
     return null;
   }

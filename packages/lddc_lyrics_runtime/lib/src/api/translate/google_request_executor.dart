@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import '../json_api_reader.dart';
+import '../../network/request_cancellation.dart';
 import 'translate_http_client.dart';
 import 'translate_http_client_stub.dart'
     if (dart.library.io) 'translate_http_client_io.dart'
@@ -88,6 +90,12 @@ class GoogleRequestExecutorImpl {
     _authPrepareFuture = future;
     try {
       await future;
+    } on RequestCancelledException {
+      _authPrepareFuture = null;
+      rethrow;
+    } on TimeoutException {
+      _authPrepareFuture = null;
+      rethrow;
     } catch (error) {
       if (error is Error) {
         rethrow;
@@ -119,6 +127,10 @@ class GoogleRequestExecutorImpl {
         _authKey = match.group(1) ?? _fallbackAuthKey;
       }
       return true;
+    } on RequestCancelledException {
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } catch (error) {
       if (error is Error) {
         rethrow;
@@ -138,7 +150,7 @@ class GoogleRequestExecutorImpl {
         '(KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36',
     'sec-ch-ua-platform': '"Windows"',
     'accept': '*/*',
-    'accept-encoding': 'gzip, deflate, br',
+    'accept-encoding': 'gzip',
     'accept-language': 'en,zh-CN;q=0.9,zh;q=0.8,ja;q=0.7,en-US;q=0.6',
   };
 }

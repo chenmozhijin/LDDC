@@ -61,6 +61,7 @@ class SearchWorkflowDependencies {
     required this.filePicker,
     required this.dragDropPort,
     required this.androidSafTreePort,
+    required this.androidSafTreeOperations,
     required this.batchSaveUseCase,
     required this.androidSafBatchSaveUseCase,
     required this.fileSavePersistenceFactory,
@@ -75,6 +76,7 @@ class SearchWorkflowDependencies {
   final AppFilePicker filePicker;
   final DragDropPort dragDropPort;
   final AndroidSafTreePort androidSafTreePort;
+  final AndroidSafTreeOperations androidSafTreeOperations;
   final SearchBatchSaveLyricsUseCase batchSaveUseCase;
   final SearchAndroidSafBatchSaveLyricsUseCase androidSafBatchSaveUseCase;
   final SearchLyricsSavePersistenceFactory fileSavePersistenceFactory;

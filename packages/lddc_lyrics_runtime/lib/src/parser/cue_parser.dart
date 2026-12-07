@@ -341,7 +341,8 @@ final class CueData {
         final CueTrack track = file.tracks[index];
         final int? index01 = track.indexes['01'];
         if (index01 == null) {
-          throw StateError('CUE 轨道 ${track.id} 缺少 INDEX 01');
+          // 缺索引属于输入格式错误，让逐文件 Exception 隔离继续处理后续文件。
+          throw FormatException('CUE 轨道 ${track.id} 缺少 INDEX 01', path);
         }
         final int startMs = index01 - (track.pregapMs ?? 0);
 
@@ -350,7 +351,7 @@ final class CueData {
           final CueTrack nextTrack = file.tracks[index + 1];
           final int? nextStart = nextTrack.indexes['01'];
           if (nextStart == null) {
-            throw StateError('CUE 轨道 ${nextTrack.id} 缺少 INDEX 01');
+            throw FormatException('CUE 轨道 ${nextTrack.id} 缺少 INDEX 01', path);
           }
           endMs = nextStart + (track.postgapMs ?? 0);
         } else if (durationResolver != null || exists(songPath)) {

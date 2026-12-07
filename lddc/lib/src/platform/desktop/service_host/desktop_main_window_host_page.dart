@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -9,6 +9,7 @@ import '../../../core/i18n/i18n.dart';
 import '../../../core/logging/logging.dart';
 import 'desktop_service_bootstrap.dart';
 import 'desktop_exit_guard.dart';
+import 'desktop_pending_effect_executor.dart';
 import 'desktop_service_coordinator.dart';
 import 'desktop_tray_controller.dart';
 import 'desktop_main_window_raise_result.dart';
@@ -440,6 +441,12 @@ class _DesktopMainWindowHostPageState
     final String message = switch (notice) {
       DesktopClientDisconnectedNotice() =>
         context.l10n.desktopWindowClientDisconnected,
+      DesktopPersistenceFailedNotice(:final kind) => switch (kind) {
+        DesktopPersistenceFailureKind.remoteLyricsSave =>
+          context.l10n.desktopWindowRemoteLyricsSaveFailed,
+        DesktopPersistenceFailureKind.libraryLinkWriteback =>
+          context.l10n.desktopWindowLibraryLinkSaveFailed,
+      },
     };
     final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
       context,

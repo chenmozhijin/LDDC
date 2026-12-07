@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/core/config/config.dart';
 import 'package:lddc/src/core/i18n/i18n.dart';
@@ -100,7 +100,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('zh'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: const SizedBox(),
       ),
@@ -128,7 +128,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           locale: locale,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (BuildContext context) {
@@ -154,6 +154,11 @@ void main() {
       expect(loaded.navSearch.trim(), isNotEmpty);
       expect(loaded.navSettings.trim(), isNotEmpty);
       expect(loaded.actionCancel.trim(), isNotEmpty);
+      // 独立 Material 包必须取得同一语言的委托，不能悄悄使用英文默认值。
+      expect(
+        MaterialLocalizations.of(context).cancelButtonLabel,
+        loaded.actionCancel,
+      );
     }
   });
 }

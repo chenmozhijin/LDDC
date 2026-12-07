@@ -1,11 +1,68 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lddc/src/infra/storage/app_storage_paths_io.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('AppStoragePaths', () {
+    for (final documents in [r'D:\重定向 文档', r'\\服务器\用户文档\歌词用户']) {
+      test('默认 Windows Documents 保留重定向路径 $documents', () async {
+        const channel = MethodChannel('plugins.flutter.io/path_provider');
+        final calls = <String>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          if (call.method != 'getApplicationDocumentsDirectory') {
+            throw StateError('不应请求其他系统目录');
+          }
+          return documents;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        // 不注入 Known Folder resolver，必须经过生产默认分支再调用目录插件。
+        final paths = AppStoragePaths(
+          isWindows: true,
+          isLinux: false,
+          isMacOS: false,
+        );
+        expect(
+          (await paths.resolveDefaultSaveLyricsDirectory()).path,
+          '$documents\\Lyrics',
+        );
+        expect(calls, ['getApplicationDocumentsDirectory']);
+      });
+    }
+
+    test('默认 Documents 插件失败时不猜测用户目录', () async {
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      final failure = PlatformException(code: 'known_folder_unavailable');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => throw failure);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final paths = AppStoragePaths(
+        isWindows: true,
+        isLinux: false,
+        isMacOS: false,
+      );
+
+      await expectLater(
+        paths.resolveDefaultSaveLyricsDirectory(),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            failure.code,
+          ),
+        ),
+      );
+    });
+
     test('Windows 桌面目录对齐Python版语义', () async {
       final AppStoragePaths paths = AppStoragePaths(
         isWindows: true,

@@ -1,4 +1,3 @@
-import '../../core/config/config_defaults.dart';
 import '../../core/config/config_legacy_keys.dart';
 import '../../core/config/config_migration.dart';
 
@@ -24,10 +23,8 @@ class LegacyConfigFileCodec {
       }
       decoded.remove(entry.key);
     }
-    decoded.putIfAbsent(
-      configSchemaVersionKey,
-      () => ConfigDefaults.currentSchemaVersion,
-    );
+    // 无版本文件属于 legacy v0，交给迁移链；不能在解码阶段伪装成当前版本。
+    decoded.putIfAbsent(configSchemaVersionKey, () => 0);
     return decoded;
   }
 
@@ -36,9 +33,7 @@ class LegacyConfigFileCodec {
     final Map<String, Object?> encoded = <String, Object?>{};
 
     for (final MapEntry<String, Object?> entry in currentValues.entries) {
-      if (entry.key == configSchemaVersionKey) {
-        continue;
-      }
+      // 版本与未知字段一同持久化，重启后仍能识别未来版本，避免重复迁移。
       if (LegacyConfigKeyMap.currentToLegacy.containsKey(entry.key)) {
         continue;
       }

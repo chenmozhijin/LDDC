@@ -2,6 +2,8 @@ param(
   [int]$Cycles = 100,
   [int]$SettleSeconds = 10,
   [string]$ReportPath = "build/windows_multi_window_smoke/report.json",
+  [ValidateRange(30, 1800)]
+  [int]$ProcessTimeoutSeconds = 900,
   [ValidateSet("both", "floating", "selector")]
   [string]$WindowMode = "both",
   [ValidateSet("resident", "rebuild")]
@@ -29,7 +31,7 @@ if (-not $SkipBuild) {
   # 当前 channel 下载的标准 engine。禁止传入 --local-engine，避免 smoke 结果再次依赖
   # 开发机上的本地 engine 产物。执行后仍需重建 main.dart，避免测试入口进入交付包。
   $buildMode = "--$($Configuration.ToLowerInvariant())"
-  flutter build windows $buildMode `
+  flutter build windows $buildMode --no-pub `
     -t integration_test\standalone\windows_multi_window_smoke_main.dart
   if ($LASTEXITCODE -ne 0) {
     # PowerShell 不会默认把原生命令的非零退出码转换成异常。必须在解析旧 exe
@@ -50,6 +52,11 @@ $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
 $startInfo.FileName = $exe.Path
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $true
+# 每次 smoke 使用自己的配置与日志目录。子 engine 的初始化和预热结果不依赖用户配置，
+# PowerShell 以及其他进程继续使用各自的环境变量。
+$profileDirectory = Join-Path $reportDirectory ("profile-" + [Guid]::NewGuid().ToString("N"))
+$startInfo.Environment["APPDATA"] = Join-Path $profileDirectory "Roaming"
+$startInfo.Environment["LOCALAPPDATA"] = Join-Path $profileDirectory "Local"
 $startInfo.Environment["LDDC_CRASH_TRACE"] = $crashTraceFullPath
 [void]$startInfo.ArgumentList.Add("--cycles=$Cycles")
 [void]$startInfo.ArgumentList.Add("--settle-seconds=$SettleSeconds")
@@ -60,12 +67,20 @@ $startInfo.Environment["LDDC_CRASH_TRACE"] = $crashTraceFullPath
 $startedAt = [DateTimeOffset]::UtcNow
 $exitCode = $null
 $launchError = $null
+$processTimedOut = $false
 try {
   # lddc.exe 使用 Windows GUI 子系统。PowerShell 的调用运算符不会等待这类
   # 进程，CI 会在报告落盘前进入 artifact 上传；直接使用 Process 并等待退出。
   $smokeProcess = [System.Diagnostics.Process]::Start($startInfo)
-  $smokeProcess.WaitForExit()
-  $exitCode = $smokeProcess.ExitCode
+  if ($smokeProcess.WaitForExit($ProcessTimeoutSeconds * 1000)) {
+    $exitCode = $smokeProcess.ExitCode
+  } else {
+    $processTimedOut = $true
+    # 该 Process 由本 runner 刚创建；只结束它拥有的 smoke 子进程树，
+    # 避免启动卡住时无限等待，也不按名称触碰其他用户的应用进程。
+    $smokeProcess.Kill($true)
+    $smokeProcess.WaitForExit()
+  }
 } catch {
   $launchError = $_.Exception.ToString()
 } finally {
@@ -74,6 +89,9 @@ try {
     startedAt = $startedAt.ToString("O")
     finishedAt = [DateTimeOffset]::UtcNow.ToString("O")
     exitCode = $exitCode
+    processTimeoutSeconds = $ProcessTimeoutSeconds
+    processTimedOut = $processTimedOut
+    profileDirectory = $profileDirectory
     reportExists = Test-Path -LiteralPath $reportFullPath
     traceExists = Test-Path -LiteralPath $traceFullPath
     crashTraceExists = Test-Path -LiteralPath $crashTraceFullPath
@@ -84,7 +102,10 @@ try {
 }
 
 if ($null -ne $launchError) {
-  throw "Windows multi-window smoke could not start. Diagnostic: $runnerDiagnosticPath"
+  throw "Windows multi-window smoke failed to start or stop cleanly. Diagnostic: $runnerDiagnosticPath"
+}
+if ($processTimedOut) {
+  throw "Windows multi-window smoke exceeded $ProcessTimeoutSeconds seconds. Diagnostic: $runnerDiagnosticPath"
 }
 if ($exitCode -ne 0) {
   throw "Windows multi-window smoke failed with exit code $exitCode. Report: $reportFullPath"

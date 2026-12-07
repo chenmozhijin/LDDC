@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../application/settings_page_models.dart';
 import 'settings_data_helpers.dart';

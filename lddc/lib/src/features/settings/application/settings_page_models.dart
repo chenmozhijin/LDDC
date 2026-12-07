@@ -1,4 +1,5 @@
 import '../../../core/config/config.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 /// 设置页分组：对齐Python版 `setting.py` 的配置分区语义。
 enum SettingsSection {
@@ -24,8 +25,11 @@ enum SettingsTranslateField {
 /// Controller 只保存稳定 code，具体中文/英文文案由 UI 层根据当前语言渲染。
 /// 这样运行时切换语言后不会把旧中文提示继续带到 Snackbar 中，也避免业务层散落可见文案。
 enum SettingsNoticeCode {
+  safPermissionReleased,
+  safPermissionReleaseFailed,
   defaultSavePathUpdated,
   defaultSavePathRestored,
+  defaultSaveRootAuthorizationFailed,
   directoryPickerUnsupported,
   lyricsFileNameFormatUpdated,
   id3VersionUpdated,
@@ -103,6 +107,12 @@ class SettingsPagePayload {
     required this.activeSection,
     required this.showDesktopSections,
     required this.visibleTranslateFields,
+    this.showSafPermissions = false,
+    this.defaultSaveRootAuthorizationRequired = false,
+    this.persistedTrees = const [],
+    this.isLoadingTrees = false,
+    this.hasTreesError = false,
+    this.releasingTreeUri,
   });
 
   final AppConfig config;
@@ -114,6 +124,12 @@ class SettingsPagePayload {
   /// 没有对应能力；继续展示会让用户在设置里找不存在的功能，因此统一由能力开关控制。
   final bool showDesktopSections;
   final Set<SettingsTranslateField> visibleTranslateFields;
+  final bool showSafPermissions;
+  final bool defaultSaveRootAuthorizationRequired;
+  final List<AndroidSafPersistedTree> persistedTrees;
+  final bool isLoadingTrees;
+  final bool hasTreesError;
+  final String? releasingTreeUri;
 
   SettingsPagePayload copyWith({
     AppConfig? config,
@@ -127,6 +143,13 @@ class SettingsPagePayload {
       showDesktopSections: showDesktopSections ?? this.showDesktopSections,
       visibleTranslateFields:
           visibleTranslateFields ?? this.visibleTranslateFields,
+      showSafPermissions: showSafPermissions,
+      defaultSaveRootAuthorizationRequired:
+          defaultSaveRootAuthorizationRequired,
+      persistedTrees: persistedTrees,
+      isLoadingTrees: isLoadingTrees,
+      hasTreesError: hasTreesError,
+      releasingTreeUri: releasingTreeUri,
     );
   }
 }

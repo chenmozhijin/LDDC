@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
 import '../../ui/lyrics_language_summary_text.dart';

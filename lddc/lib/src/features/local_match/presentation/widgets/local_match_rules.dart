@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
@@ -878,6 +878,14 @@ class LocalMatchMinScoreControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final int rounded = value.round().clamp(0, 100);
+    final TargetPlatform platform = Theme.of(context).platform;
+    final bool useMobileTapTargets =
+        platform == TargetPlatform.android ||
+        platform == TargetPlatform.iOS ||
+        MediaQuery.sizeOf(context).shortestSide < 600;
+    final BoxConstraints? stepConstraints = useMobileTapTargets
+        ? const BoxConstraints.tightFor(width: 48, height: 48)
+        : null;
     return DecoratedBox(
       key: const ValueKey<String>('local_match_min_score_stepper'),
       decoration: BoxDecoration(
@@ -888,7 +896,11 @@ class LocalMatchMinScoreControl extends StatelessWidget {
       child: Row(
         children: <Widget>[
           IconButton(
-            visualDensity: VisualDensity.compact,
+            tooltip: context.l10n.localMatchScoreDecrease,
+            visualDensity: useMobileTapTargets
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: stepConstraints,
             onPressed: enabled && rounded > 0
                 ? () => onChanged((rounded - 1).toDouble())
                 : null,
@@ -906,7 +918,11 @@ class LocalMatchMinScoreControl extends StatelessWidget {
             ),
           ),
           IconButton(
-            visualDensity: VisualDensity.compact,
+            tooltip: context.l10n.localMatchScoreIncrease,
+            visualDensity: useMobileTapTargets
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: stepConstraints,
             onPressed: enabled && rounded < 100
                 ? () => onChanged((rounded + 1).toDouble())
                 : null,

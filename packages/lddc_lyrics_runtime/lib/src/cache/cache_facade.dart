@@ -6,6 +6,7 @@ import '../logging/runtime_logger.dart';
 import 'cache_store.dart';
 import 'cache_types.dart';
 import 'lru_memory_cache.dart';
+import 'persistent_cache_store.dart';
 import 'sqlite_exception_classifier.dart';
 
 /// 统一缓存门面：组合 L1（内存 LRU）+ L2（持久缓存）。
@@ -14,13 +15,27 @@ class CacheFacade {
     required this._store,
     int memoryCapacity = 512,
     LddcRuntimeLogger logger = const LddcRuntimeLogger(),
+    int Function()? monotonicMilliseconds,
   }) : _logger = logger.child('cache-facade'),
+       _monotonicMilliseconds =
+           monotonicMilliseconds ?? _createMonotonicClock(),
        _memory = LruMemoryCache<String, _MemoryEntry>(capacity: memoryCapacity);
 
   final CacheStore _store;
   final LddcRuntimeLogger _logger;
   final LruMemoryCache<String, _MemoryEntry> _memory;
   final Map<String, int> _ensuredVersions = <String, int>{};
+  final int Function() _monotonicMilliseconds;
+  static const _cacheBackoff = Duration(seconds: 30);
+  int? _cacheRetryAtMs;
+  bool _probingCache = false;
+  int _cacheFailureGeneration = 0;
+  int _seenEvictionRevision = 0;
+
+  static int Function() _createMonotonicClock() {
+    final stopwatch = Stopwatch()..start();
+    return () => stopwatch.elapsedMilliseconds;
+  }
 
   MemoryCacheStats get memoryStats => _memory.stats;
 
@@ -166,7 +181,6 @@ class CacheFacade {
     List<Object?> args = const <Object?>[],
     Map<String, Object?> kwargs = const <String, Object?>{},
   }) async {
-    await _ensurePolicyVersion(policy);
     final String key = buildCacheKey(
       functionIdentifier: functionIdentifier,
       args: args,
@@ -175,32 +189,82 @@ class CacheFacade {
       ignoreArgs: policy.ignoreArgs,
     );
     final String l1Key = _compositeKey(policy.namespace, key);
+    if (_ensuredVersions[policy.namespace] != policy.cacheVersion) {
+      _clearL1Namespace(policy.namespace);
+    }
     final _MemoryEntry? l1Hit = _readL1(l1Key);
     if (l1Hit != null) {
       return CachedCallResult<T>(value: l1Hit.value as T, cached: true);
     }
 
-    final CacheStoreEntry? l2Hit = await _store.getEntry(policy.namespace, key);
+    final retryAt = _cacheRetryAtMs;
+    final probing =
+        retryAt != null &&
+        !_probingCache &&
+        _monotonicMilliseconds() >= retryAt;
+    bool cacheAvailable = retryAt == null || probing;
+    final failureGeneration = _cacheFailureGeneration;
+    CacheStoreEntry? l2Hit;
+    if (cacheAvailable) {
+      if (probing) {
+        _probingCache = true;
+      }
+      try {
+        await _ensurePolicyVersion(policy);
+        l2Hit = await _store.getEntry(policy.namespace, key);
+        if (probing && failureGeneration == _cacheFailureGeneration) {
+          _cacheRetryAtMs = null;
+        }
+      } catch (error, stack) {
+        if (!isCacheInfrastructureError(error)) {
+          rethrow;
+        }
+        if (isCorruptCacheDatabaseError(error)) {
+          try {
+            final store = _store;
+            if (store is PersistentCacheStore) {
+              await store.recoverIfCorrupt(error);
+            }
+          } on Object catch (recoveryError, recoveryStack) {
+            _logger.warning(
+              'cache recovery failed'
+              ' error=$recoveryError stack=$recoveryStack',
+            );
+          }
+        }
+        cacheAvailable = false;
+        _recordCacheFailure(error, stack, failureGeneration);
+      } finally {
+        if (probing) {
+          _probingCache = false;
+        }
+      }
+    }
     if (l2Hit != null) {
-      _writeL1(l1Key, value: l2Hit.value, expiresAtMs: l2Hit.expiresAtMs);
+      if (failureGeneration == _cacheFailureGeneration) {
+        _writeL1(l1Key, value: l2Hit.value, expiresAtMs: l2Hit.expiresAtMs);
+      }
       return CachedCallResult<T>(value: l2Hit.value as T, cached: true);
     }
 
     final T produced = await Future<T>.value(loader());
     final int? expiresAt = _expiresAtMs(policy.ttl);
+    if (!cacheAvailable || failureGeneration != _cacheFailureGeneration) {
+      return CachedCallResult<T>(value: produced, cached: false);
+    }
     try {
       await _store.set(policy.namespace, key, produced, ttl: policy.ttl);
-      _writeL1(l1Key, value: produced, expiresAtMs: expiresAt);
+      if (failureGeneration == _cacheFailureGeneration) {
+        _writeL1(l1Key, value: produced, expiresAtMs: expiresAt);
+      }
+    } on CacheCapacityExceeded {
+      // 配额拒绝只跳过本条缓存，不能影响已经成功的歌词请求。
+      return CachedCallResult<T>(value: produced, cached: false);
     } on Object catch (error, stackTrace) {
-      if (!_isTransientCacheWriteFailure(error)) {
+      if (!isCacheInfrastructureError(error)) {
         rethrow;
       }
-      _logger.info(
-        'cache write skipped after loader success'
-        ' namespace=${policy.namespace}'
-        ' function=$functionIdentifier'
-        ' error=$error stack=$stackTrace',
-      );
+      _recordCacheFailure(error, stackTrace, failureGeneration);
     }
     return CachedCallResult<T>(value: produced, cached: false);
   }
@@ -288,13 +352,18 @@ class CacheFacade {
     }
   }
 
-  bool _isTransientCacheWriteFailure(Object error) {
-    if (isTransientSqliteBusyError(error)) {
-      return true;
+  void _recordCacheFailure(Object error, StackTrace stack, int generation) {
+    // 同批迟到的失败不延长退避。到期后只允许一个调用探测，其他调用直接取业务结果。
+    if (generation != _cacheFailureGeneration) {
+      return;
     }
-    final String message = error.toString().toLowerCase();
-    return message.contains('database is locked') ||
-        message.contains('database is busy');
+    _cacheFailureGeneration++;
+    _cacheRetryAtMs = _monotonicMilliseconds() + _cacheBackoff.inMilliseconds;
+    _ensuredVersions.clear();
+    _memory.clear();
+    _logger.info(
+      'cache unavailable; retry after backoff error=$error stack=$stack',
+    );
   }
 
   Future<void> _ensurePolicyVersion(CachePolicy policy) async {
@@ -313,6 +382,7 @@ class CacheFacade {
   String _compositeKey(String namespace, String key) => '$namespace::$key';
 
   _MemoryEntry? _readL1(String key) {
+    _refreshEvictionRevision();
     final _MemoryEntry? entry = _memory.get(key);
     if (entry == null) {
       return null;
@@ -331,7 +401,18 @@ class CacheFacade {
     required Object? value,
     required int? expiresAtMs,
   }) {
+    _refreshEvictionRevision();
     _memory.set(key, _MemoryEntry(value: value, expiresAtMs: expiresAtMs));
+  }
+
+  void _refreshEvictionRevision() {
+    final store = _store;
+    if (store is PersistentCacheStore &&
+        _seenEvictionRevision != store.evictionRevision) {
+      // 淘汰可能跨命名空间。直接失效容量有限的 L1，避免维护反向键表。
+      _seenEvictionRevision = store.evictionRevision;
+      _memory.clear();
+    }
   }
 
   void _clearL1Namespace(String namespace) {

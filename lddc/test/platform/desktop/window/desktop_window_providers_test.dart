@@ -201,8 +201,7 @@ Override _desktopWindowAppDependenciesOverride([ConfigRepository? repository]) {
         throw UnimplementedError('测试未配置自动获取');
       },
       resolveAutoSaveDirectory: () async => Directory.systemTemp,
-      fileSavePersistenceFactory: (String folder) =>
-          _FakeLyricsSavePersistence(),
+      fileSavePersistenceFactory: () => _FakeLyricsSavePersistence(),
       openAssociationManager: () async {},
     ),
   );
@@ -210,11 +209,14 @@ Override _desktopWindowAppDependenciesOverride([ConfigRepository? repository]) {
 
 class _FakeLyricsSavePersistence extends LyricsSavePersistencePort {
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    return 'memory://${request.songInfo.title ?? 'lyrics'}';
+    return LyricsSaveOutcome(
+      path: 'memory://${target.fileName}',
+      displayPath: target.displayPath,
+    );
   }
 }
 

@@ -6,7 +6,7 @@ resolution: workspace
 
 environment:
   sdk: ^3.12.0
-  flutter: ">=3.47.0"
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
@@ -46,6 +46,7 @@ dependencies:
 
   intl: any
   url_launcher: ^6.3.2
+  material_ui: ^1.11.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

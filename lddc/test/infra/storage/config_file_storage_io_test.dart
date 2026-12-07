@@ -53,7 +53,7 @@ void main() {
     expect(values?['schemaVersion'], equals(1));
     expect(values?[ConfigKey.appLanguage], equals('auto'));
     expect(values?[ConfigKey.desktopRefreshRate], equals(60));
-    expect(rawFile.containsKey('schemaVersion'), isFalse);
+    expect(rawFile['schemaVersion'], 1);
     expect(rawFile['language'], equals('auto'));
     expect(rawFile['desktop_lyrics_refresh_rate'], equals(60));
     expect(rawFile.containsKey(ConfigKey.desktopRefreshRate), isFalse);
@@ -87,9 +87,83 @@ void main() {
     expect(values?[ConfigKey.desktopFontSize], equals(26.0));
     expect(values?[ConfigKey.desktopPanelFontSize], equals(14.0));
     expect(values?[ConfigKey.storageDefaultSavePath], equals('/tmp/lyrics'));
+    expect(values?['schemaVersion'], equals(0));
+  });
+
+  test('新仓储重启后保留迁移值和未知键，未来 schema 更新时不降级', () async {
+    final AppStoragePaths paths = AppStoragePaths(
+      isWindows: false,
+      isLinux: false,
+      isMacOS: false,
+      applicationSupportDirectoryResolver: () async => tempDir,
+      applicationCacheDirectoryResolver: () async =>
+          Directory('${tempDir.path}/cache'),
+      applicationDocumentsDirectoryResolver: () async =>
+          Directory('${tempDir.path}/documents'),
+      libraryDirectoryResolver: () async => tempDir,
+    );
+    final JsonFileConfigStorage storage = JsonFileConfigStorage(paths: paths);
+    final String defaultSavePath = '${tempDir.path}/lyrics';
+    DefaultConfigRepository createRepository() => DefaultConfigRepository(
+      storage: storage,
+      defaultSavePathResolver: () async => defaultSavePath,
+    );
+    final File file = await paths.resolveConfigFile();
+    await file.parent.create(recursive: true);
+    await file.writeAsString(
+      jsonEncode(<String, Object?>{
+        'language': 'zh-Hant',
+        'desktop_lyrics_font_size': 26.0,
+        'python_extension': <String, Object?>{
+          'nested': <Object?>[1, 'kept'],
+        },
+      }),
+    );
+
+    final DefaultConfigRepository first = createRepository();
+    final AppConfig migrated = await first.load();
+    expect(migrated.schemaVersion, ConfigDefaults.currentSchemaVersion);
+    expect(migrated.app.language, AppLanguage.zhHant);
+    expect(migrated.desktop.fontSize, 26.0);
+    expect(migrated.legacyExtras['python_extension'], <String, Object?>{
+      'nested': <Object?>[1, 'kept'],
+    });
+    await first.update(<String, Object?>{ConfigKey.desktopFontSize: 31.0});
+    await first.dispose();
+
+    final DefaultConfigRepository restarted = createRepository();
+    final AppConfig afterRestart = await restarted.load();
+    expect(afterRestart.app.language, AppLanguage.zhHant);
+    expect(afterRestart.desktop.fontSize, 31.0);
+    expect(afterRestart.legacyExtras['python_extension'], <String, Object?>{
+      'nested': <Object?>[1, 'kept'],
+    });
+    await restarted.dispose();
+
+    final Map<String, Object?> futureFile = <String, Object?>{
+      'schemaVersion': ConfigDefaults.currentSchemaVersion + 20,
+      'language': 'en',
+      'desktop_lyrics_font_size': 27.0,
+      'future_extension': <String, Object?>{'value': true},
+    };
+    await file.writeAsString(jsonEncode(futureFile));
+    final DefaultConfigRepository future = createRepository();
+    final String beforeLoad = await file.readAsString();
+    final AppConfig futureConfig = await future.load();
+    expect(futureConfig.app.language, AppLanguage.en);
+    expect(await file.readAsString(), beforeLoad);
+    await future.update(<String, Object?>{ConfigKey.desktopFontSize: 35.0});
+    await future.dispose();
+
+    final Map<String, Object?> afterFutureUpdate = Map<String, Object?>.from(
+      jsonDecode(await file.readAsString()) as Map<Object?, Object?>,
+    );
+    expect(afterFutureUpdate['schemaVersion'], futureFile['schemaVersion']);
+    expect(afterFutureUpdate['language'], 'en');
+    expect(afterFutureUpdate['desktop_lyrics_font_size'], 35.0);
     expect(
-      values?['schemaVersion'],
-      equals(ConfigDefaults.currentSchemaVersion),
+      afterFutureUpdate['future_extension'],
+      futureFile['future_extension'],
     );
   });
 

@@ -7,6 +7,21 @@ import Darwin
 @testable import LDDC
 
 final class RunnerTests: XCTestCase {
+  func testFileDescriptorArgumentsRequireAValidOwnedRange() {
+    XCTAssertEqual(IOSFileDescriptorArguments.valid(0), 0)
+    XCTAssertEqual(IOSFileDescriptorArguments.valid(Int(Int32.max)), Int32.max)
+    XCTAssertNil(IOSFileDescriptorArguments.valid(-1))
+    XCTAssertNil(IOSFileDescriptorArguments.valid(Int(Int32.max) + 1))
+    XCTAssertNil(IOSFileDescriptorArguments.valid("12"))
+
+    var closeCalls: [Int32] = []
+    let registry = IOSOpenedAudioFileRegistry { fileDescriptor in
+      closeCalls.append(fileDescriptor)
+    }
+    registry.close(fileDescriptor: Int32.max)
+    XCTAssertTrue(closeCalls.isEmpty)
+  }
+
   func testReleaseMetadataMatchesBundle() {
     let info = Bundle.main.infoDictionary
 

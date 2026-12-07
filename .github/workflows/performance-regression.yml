@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: 3.47.3
+  FLUTTER_VERSION: '3.50.2'
 
 jobs:
   algorithm-benchmarks:
@@ -35,8 +35,8 @@ jobs:
         run: dart test --tags full-benchmark
 
   desktop-resource-stress:
-    runs-on: windows-latest
-    timeout-minutes: 75
+    runs-on: windows-2022
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -46,10 +46,9 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Build resource-boundary runner
-        working-directory: lddc
-        run: >-
-          flutter build windows --release
-          -t integration_test/standalone/windows_multi_window_smoke_main.dart
+        uses: ./.github/actions/build-windows-release
+        with:
+          target: integration_test/standalone/windows_multi_window_smoke_main.dart
       - name: Enforce resident window resource thresholds
         working-directory: lddc
         shell: pwsh

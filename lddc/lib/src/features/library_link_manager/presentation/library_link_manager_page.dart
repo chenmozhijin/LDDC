@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/i18n/i18n.dart';
@@ -59,72 +58,82 @@ class _LibraryLinkManagerPageState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: state.busy ? null : controller.returnToSettings,
-                icon: const Icon(Icons.arrow_back_outlined),
-                label: Text(l10n.libraryLinkManagerReturnToSettings),
+          // 大字号/窄屏下操作按钮可能超过整屏，用有界可滚动操作区保留列表空间。
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.30,
+            ),
+            child: SingleChildScrollView(
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: <Widget>[
+                  OutlinedButton.icon(
+                    onPressed: state.busy ? null : controller.returnToSettings,
+                    icon: const Icon(Icons.arrow_back_outlined),
+                    label: Text(l10n.libraryLinkManagerReturnToSettings),
+                  ),
+                  FilledButton.icon(
+                    onPressed: state.busy ? null : () => _refresh(controller),
+                    icon: const Icon(Icons.refresh),
+                    label: Text(l10n.libraryLinkManagerRefresh),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy || state.selectedIds.isEmpty
+                        ? null
+                        : controller.deleteSelected,
+                    icon: const Icon(Icons.delete_outline),
+                    label: Text(
+                      l10n.libraryLinkManagerDeleteSelected(
+                        state.selectedCount,
+                      ),
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy || !state.hasItems
+                        ? null
+                        : () => _deleteAll(controller),
+                    icon: const Icon(Icons.delete_sweep_outlined),
+                    label: Text(l10n.libraryLinkManagerDeleteAll),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy || !state.hasItems
+                        ? null
+                        : controller.clearInvalid,
+                    icon: const Icon(Icons.cleaning_services_outlined),
+                    label: Text(l10n.libraryLinkManagerClearInvalid),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy || !state.hasItems
+                        ? null
+                        : controller.changeDirectory,
+                    icon: const Icon(Icons.drive_file_move_outline),
+                    label: Text(l10n.libraryLinkManagerChangeDirectory),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy || !state.hasItems
+                        ? null
+                        : controller.backupToJson,
+                    icon: const Icon(Icons.backup_outlined),
+                    label: Text(l10n.libraryLinkManagerBackupToJson),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy
+                        ? null
+                        : () => _restoreFromJson(controller),
+                    icon: const Icon(Icons.restore_outlined),
+                    label: Text(l10n.libraryLinkManagerRestoreFromJson),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: state.busy || !state.hasItems
+                        ? null
+                        : controller.exportLyrics,
+                    icon: const Icon(Icons.file_upload_outlined),
+                    label: Text(l10n.libraryLinkManagerExportLyrics),
+                  ),
+                ],
               ),
-              FilledButton.icon(
-                onPressed: state.busy ? null : () => _refresh(controller),
-                icon: const Icon(Icons.refresh),
-                label: Text(l10n.libraryLinkManagerRefresh),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy || state.selectedIds.isEmpty
-                    ? null
-                    : controller.deleteSelected,
-                icon: const Icon(Icons.delete_outline),
-                label: Text(
-                  l10n.libraryLinkManagerDeleteSelected(state.selectedCount),
-                ),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy || !state.hasItems
-                    ? null
-                    : () => _deleteAll(controller),
-                icon: const Icon(Icons.delete_sweep_outlined),
-                label: Text(l10n.libraryLinkManagerDeleteAll),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy || !state.hasItems
-                    ? null
-                    : controller.clearInvalid,
-                icon: const Icon(Icons.cleaning_services_outlined),
-                label: Text(l10n.libraryLinkManagerClearInvalid),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy || !state.hasItems
-                    ? null
-                    : controller.changeDirectory,
-                icon: const Icon(Icons.drive_file_move_outline),
-                label: Text(l10n.libraryLinkManagerChangeDirectory),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy || !state.hasItems
-                    ? null
-                    : controller.backupToJson,
-                icon: const Icon(Icons.backup_outlined),
-                label: Text(l10n.libraryLinkManagerBackupToJson),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy
-                    ? null
-                    : () => _restoreFromJson(controller),
-                icon: const Icon(Icons.restore_outlined),
-                label: Text(l10n.libraryLinkManagerRestoreFromJson),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.busy || !state.hasItems
-                    ? null
-                    : controller.exportLyrics,
-                icon: const Icon(Icons.file_upload_outlined),
-                label: Text(l10n.libraryLinkManagerExportLyrics),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -272,6 +281,10 @@ class _LibraryLinkListState extends ConsumerState<_LibraryLinkList> {
             (state.loading, state.totalCount, state.loadedChunks),
       ),
     );
+    // 仍用固定 extent 支持远距离滚动；列表和卡片共用行内最大字体缩放比，
+    // 避免非线性缩放低估行高，也不逐行测量大量记录。
+    final double textScaleFactor = libraryLinkManagerTextScaleFactor(context);
+    final double scaledExtent = _itemExtent * textScaleFactor;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: loading
@@ -290,7 +303,7 @@ class _LibraryLinkListState extends ConsumerState<_LibraryLinkList> {
                 padding: const EdgeInsets.fromLTRB(12, 8, 20, 0),
                 // 卡片内容已收敛为单行配置区，因此可以使用紧凑且稳定的固定高度。
                 // 固定 extent 仍可让滚动条直接跳到任意索引，无需测量 2800 条记录。
-                itemExtent: _itemExtent,
+                itemExtent: scaledExtent,
                 scrollCacheExtent: const ScrollCacheExtent.pixels(1800),
                 itemCount: totalCount,
                 itemBuilder: (BuildContext context, int index) {
@@ -304,6 +317,7 @@ class _LibraryLinkListState extends ConsumerState<_LibraryLinkList> {
                   return _SelectableLibraryLinkRow(
                     key: ValueKey<int>(item.id),
                     item: item,
+                    textScaleFactor: textScaleFactor,
                   );
                 },
               ),
@@ -348,9 +362,14 @@ class _LibraryLinkListState extends ConsumerState<_LibraryLinkList> {
 }
 
 class _SelectableLibraryLinkRow extends ConsumerWidget {
-  const _SelectableLibraryLinkRow({super.key, required this.item});
+  const _SelectableLibraryLinkRow({
+    super.key,
+    required this.item,
+    required this.textScaleFactor,
+  });
 
   final LibraryLinkItem item;
+  final double textScaleFactor;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -369,6 +388,7 @@ class _SelectableLibraryLinkRow extends ConsumerWidget {
         item: item,
         selected: selected,
         durationText: _formatDuration(item.song.durationMs),
+        textScaleFactor: textScaleFactor,
         onSelectedChanged: (bool? value) {
           controller.toggleSelection(item.id, value);
         },

@@ -15,6 +15,7 @@ void main() {
     final _ReadablePathPersistence persistence = _ReadablePathPersistence();
     final SearchWorkflowController controller = SearchWorkflowController(
       dependencies: SearchWorkflowDependencies(
+        androidSafTreeOperations: AndroidSafTreeOperations(),
         optionsResolver: () => SearchWorkflowOptions(
           defaultSaveDirectory: 'D:/lyrics',
           fileNameFormat: '%<artist> - %<title>',
@@ -38,13 +39,13 @@ void main() {
         androidSafTreePort: _UnusedAndroidSafTreePort(),
         batchSaveUseCase: SearchBatchSaveLyricsUseCase(
           lyricsApi: lyricsClient,
-          persistenceFactory: (_) => persistence,
+          persistenceFactory: () => persistence,
         ),
         androidSafBatchSaveUseCase: SearchAndroidSafBatchSaveLyricsUseCase(
           lyricsApi: lyricsClient,
-          persistenceFactory: (_) => persistence,
+          persistenceFactory: () => persistence,
         ),
-        fileSavePersistenceFactory: (_) => persistence,
+        fileSavePersistenceFactory: () => persistence,
         autoFetchUseCase: AutoFetchUseCase(
           gateway: _UnusedAutoFetchLyricsGateway(),
         ),
@@ -66,10 +67,11 @@ void main() {
 
   test('公开能力契约可直接驱动搜索控制器，不依赖宿主 Provider', () async {
     final _FakeLyricsClient lyricsClient = _FakeLyricsClient();
-    LyricsSavePersistencePort persistenceFactory(String _) =>
+    LyricsSavePersistencePort persistenceFactory() =>
         _UnusedLyricsSavePersistence();
     final SearchWorkflowController controller = SearchWorkflowController(
       dependencies: SearchWorkflowDependencies(
+        androidSafTreeOperations: AndroidSafTreeOperations(),
         optionsResolver: () => SearchWorkflowOptions(
           defaultSaveDirectory: '',
           fileNameFormat: '%<artist> - %<title>',
@@ -648,10 +650,11 @@ SearchWorkflowController _createController(
   LyricsClient lyricsClient, {
   required List<Source> searchSources,
 }) {
-  LyricsSavePersistencePort persistenceFactory(String _) =>
+  LyricsSavePersistencePort persistenceFactory() =>
       _UnusedLyricsSavePersistence();
   return SearchWorkflowController(
     dependencies: SearchWorkflowDependencies(
+      androidSafTreeOperations: AndroidSafTreeOperations(),
       optionsResolver: () => SearchWorkflowOptions(
         defaultSaveDirectory: '',
         fileNameFormat: '%<artist> - %<title>',
@@ -776,17 +779,28 @@ final class _FakeLyricsClient implements LyricsClient {
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('本测试不会获取歌词');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('本测试不会获取歌词候选');
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('本测试不会获取歌单');
   }
 
@@ -794,6 +808,7 @@ final class _FakeLyricsClient implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) {
     throw UnsupportedError('本测试不会解析歌曲歌词');
   }
@@ -858,22 +873,34 @@ final class _DirectorySaveLyricsClient implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     return LyricsResolvedResult(lyrics: _lyrics('保存到目录'));
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('本测试不需要按路径读取歌词');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('本测试不获取歌词候选');
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('本测试不获取歌单');
   }
 }
@@ -881,35 +908,30 @@ final class _DirectorySaveLyricsClient implements LyricsClient {
 /// 记录写入并给出可读落点（模拟安卓实现的显示文本）。
 final class _ReadablePathPersistence extends Fake
     implements LyricsSavePersistencePort {
-  final List<LyricsSaveRequest> savedRequests = <LyricsSaveRequest>[];
+  final List<FileSaveTarget> savedRequests = [];
 
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    savedRequests.add(request);
-    return 'content://documents/document/primary%3ADrivers%2Fdemo.lrc';
-  }
-
-  @override
-  Future<LyricsSaveOutcome> saveText({
-    required LyricsSaveRequest request,
-    required String text,
-  }) async {
-    // implements 不会继承端口默认实现，这里显式模拟"真实路径 + 可读落点"。
-    savedRequests.add(request);
-    const String uri =
-        'content://documents/document/primary%3ADrivers%2Fdemo.lrc';
-    return LyricsSaveOutcome(
-      path: uri,
-      displayPath: displayPathFor(request, uri),
+    savedRequests.add(target);
+    return const LyricsSaveOutcome(
+      path: 'content://documents/document/primary%3ADrivers%2Fdemo.lrc',
+      displayPath: 'Drivers / demo.lrc',
     );
   }
 
   @override
-  String displayPathFor(LyricsSaveRequest request, String path) {
-    return 'Drivers / demo.lrc';
+  Future<LyricsSaveOutcome> saveText({
+    required FileSaveTarget target,
+    required String text,
+  }) async {
+    // implements 不会继承端口默认实现，这里显式模拟"真实路径 + 可读落点"。
+    savedRequests.add(target);
+    const String uri =
+        'content://documents/document/primary%3ADrivers%2Fdemo.lrc';
+    return LyricsSaveOutcome(path: uri, displayPath: 'Drivers / demo.lrc');
   }
 }
 

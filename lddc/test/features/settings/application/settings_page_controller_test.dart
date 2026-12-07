@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
@@ -11,8 +12,172 @@ import 'package:lddc/src/features/settings/application/settings_page_models.dart
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 
+AndroidSafPersistedTree _permission(String uri) => AndroidSafPersistedTree(
+  uri: uri,
+  displayName: 'Music',
+  persistedTimeMs: 0,
+  readable: true,
+  writable: true,
+);
+
+class _PermissionTreePort extends Fake implements AndroidSafTreePort {
+  List<AndroidSafPersistedTree> trees = [];
+  Future<List<AndroidSafPersistedTree>> Function()? load;
+  Object? releaseError;
+  final released = <String>[];
+
+  @override
+  Future<List<AndroidSafPersistedTree>> listPersistedTrees() async =>
+      load == null ? trees : await load!();
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {
+    if (releaseError case final Object error) throw error;
+    released.add(uri);
+    trees = trees.where((tree) => tree.uri != uri).toList();
+  }
+}
+
 void main() {
   group('SettingsPageController', () {
+    test('F24系统授权列表不截断，迟到查询不能覆盖最新结果', () async {
+      final first = Completer<List<AndroidSafPersistedTree>>();
+      final port = _PermissionTreePort();
+      port.load = () => first.future;
+      final operations = AndroidSafTreeOperations();
+      addTearDown(operations.close);
+      final repository = _MemoryConfigRepository(ConfigDefaults.current);
+      final container = ProviderContainer(
+        overrides: _settingsOverrides(
+          repository,
+          capability: _mobileCapability(),
+          treePort: port,
+          treeOperations: operations,
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        settingsPageControllerProvider.notifier,
+      );
+      final old = controller.reloadPersistedTrees();
+      port.load = null;
+      port.trees = [
+        for (var i = 0; i < 150; i++) _permission('content://provider/tree/$i'),
+      ];
+      await controller.reloadPersistedTrees();
+      first.complete([_permission('content://provider/tree/old')]);
+      await old;
+      final payload = _payloadOf(
+        container.read(settingsPageControllerProvider),
+      );
+      expect(payload.persistedTrees, hasLength(150));
+      expect(payload.isLoadingTrees, isFalse);
+      expect(payload.hasTreesError, isFalse);
+    });
+
+    test('F24设置释放等待作业清理，刷新系统列表并清除失效保存引用', () async {
+      const uri = 'content://provider/tree/Music';
+      final repository = _MemoryConfigRepository(ConfigDefaults.current);
+      await repository.update({ConfigKey.storageDefaultSavePath: uri});
+      final port = _PermissionTreePort()..trees = [_permission(uri)];
+      final operations = AndroidSafTreeOperations();
+      addTearDown(operations.close);
+      var cancelled = false;
+      final work = operations.register(
+        treeUris: [uri],
+        cancel: () {
+          cancelled = true;
+        },
+      );
+      final container = ProviderContainer(
+        overrides: _settingsOverrides(
+          repository,
+          capability: _mobileCapability(),
+          treePort: port,
+          treeOperations: operations,
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        settingsPageControllerProvider.notifier,
+      );
+      await controller.reloadPersistedTrees();
+      final releasing = controller.releaseTreePermission(uri);
+      expect(cancelled, isTrue);
+      expect(port.released, isEmpty);
+      expect(
+        _payloadOf(
+          container.read(settingsPageControllerProvider),
+        ).releasingTreeUri,
+        uri,
+      );
+      work.finish();
+      await releasing;
+      expect(port.released, [uri]);
+      expect(repository.current.storage.defaultSavePath, isEmpty);
+      final payload = _payloadOf(
+        container.read(settingsPageControllerProvider),
+      );
+      expect(payload.persistedTrees, isEmpty);
+      expect(payload.releasingTreeUri, isNull);
+      expect(
+        container.read(settingsPageControllerProvider).action.message,
+        SettingsNoticeCode.safPermissionReleased.name,
+      );
+    });
+
+    test('F24列表及释放失败可重试，失败不能广播成功或丢失授权行', () async {
+      const uri = 'content://provider/tree/Music';
+      final port = _PermissionTreePort()..trees = [_permission(uri)];
+      final operations = AndroidSafTreeOperations();
+      addTearDown(operations.close);
+      final events = <String>[];
+      operations.revoked.listen(events.add);
+      final container = ProviderContainer(
+        overrides: _settingsOverrides(
+          _MemoryConfigRepository(ConfigDefaults.current),
+          capability: _mobileCapability(),
+          treePort: port,
+          treeOperations: operations,
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        settingsPageControllerProvider.notifier,
+      );
+      port.load = () async => throw Exception('provider unavailable');
+      await controller.reloadPersistedTrees();
+      expect(
+        _payloadOf(
+          container.read(settingsPageControllerProvider),
+        ).hasTreesError,
+        isTrue,
+      );
+      port.load = null;
+      await controller.reloadPersistedTrees();
+      port.releaseError = Exception('release failed');
+      await controller.releaseTreePermission(uri);
+      expect(events, isEmpty);
+      expect(
+        _payloadOf(
+          container.read(settingsPageControllerProvider),
+        ).persistedTrees,
+        hasLength(1),
+      );
+      expect(
+        container.read(settingsPageControllerProvider).action.message,
+        SettingsNoticeCode.safPermissionReleaseFailed.name,
+      );
+      port.releaseError = null;
+      await controller.releaseTreePermission(uri);
+      expect(events, [uri]);
+      expect(
+        _payloadOf(
+          container.read(settingsPageControllerProvider),
+        ).persistedTrees,
+        isEmpty,
+      );
+    });
     test('默认分组为保存并按能力决定桌面专属分组可见性', () {
       final _MemoryConfigRepository repository = _MemoryConfigRepository(
         ConfigDefaults.current,
@@ -312,6 +477,42 @@ void main() {
       );
     });
 
+    test('保存目录选择器失败会显示授权失败提示并记录诊断', () async {
+      final _MemoryConfigRepository repository = _MemoryConfigRepository(
+        ConfigDefaults.current,
+      );
+      final diagnostics = <_DiagnosticRecord>[];
+      final ProviderContainer container = ProviderContainer(
+        overrides: _settingsOverrides(
+          repository,
+          diagnostics: diagnostics,
+          pickDirectory: ({String? initialDirectory}) async {
+            throw StateError('bookmark unavailable');
+          },
+        ),
+      );
+      addTearDown(container.dispose);
+
+      await container
+          .read(settingsPageControllerProvider.notifier)
+          .pickDefaultSavePath();
+
+      expect(
+        container.read(settingsPageControllerProvider).action.message,
+        SettingsNoticeCode.defaultSaveRootAuthorizationFailed.name,
+      );
+      expect(
+        _payloadOf(
+          container.read(settingsPageControllerProvider),
+        ).config.storage.defaultSavePath,
+        ConfigDefaults.current.storage.defaultSavePath,
+      );
+      expect(repository.updateCount, 0);
+      expect(diagnostics, hasLength(1));
+      expect(diagnostics.single.action, 'pickDefaultSavePath');
+      expect(diagnostics.single.error, isA<StateError>());
+    });
+
     test('连续设置写入会串行执行并以最后一次提交为准', () async {
       final Completer<void> firstWrite = Completer<void>();
       final Completer<void> secondWrite = Completer<void>();
@@ -518,8 +719,15 @@ void main() {
         updateError: StateError('write failed'),
       );
       final List<_DiagnosticRecord> diagnostics = <_DiagnosticRecord>[];
+      var cancelCount = 0;
       final ProviderContainer container = ProviderContainer(
-        overrides: _settingsOverrides(repository, diagnostics: diagnostics),
+        overrides: _settingsOverrides(
+          repository,
+          diagnostics: diagnostics,
+          cancelPreparedSaveRootAccess: () async {
+            cancelCount += 1;
+          },
+        ),
       );
       addTearDown(container.dispose);
 
@@ -543,14 +751,140 @@ void main() {
       expect(diagnostics.single.fields['patchKeys'], <String>[
         ConfigKey.storageDefaultSavePath,
       ]);
+      expect(cancelCount, 1);
+    });
+
+    test('默认保存目录授权成功后提交路径并清除重新授权状态', () async {
+      final _MemoryConfigRepository repository = _MemoryConfigRepository(
+        ConfigDefaults.current,
+      );
+      String? activatedPath;
+      final ProviderContainer container = ProviderContainer(
+        overrides: _settingsOverrides(
+          repository,
+          defaultSaveRootAuthorizationRequired: true,
+          activateSaveRootAccess: (String path) async {
+            activatedPath = path;
+            return true;
+          },
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        settingsPageControllerProvider.notifier,
+      );
+
+      expect(
+        _payloadOf(
+          container.read(settingsPageControllerProvider),
+        ).defaultSaveRootAuthorizationRequired,
+        isTrue,
+      );
+      await controller.updateDefaultSavePath('/fixtures/Music');
+
+      final state = container.read(settingsPageControllerProvider);
+      final payload = _payloadOf(state);
+      expect(activatedPath, '/fixtures/Music');
+      expect(payload.config.storage.defaultSavePath, '/fixtures/Music');
+      expect(payload.defaultSaveRootAuthorizationRequired, isFalse);
+      expect(
+        state.action.message,
+        SettingsNoticeCode.defaultSavePathUpdated.name,
+      );
+    });
+
+    test('默认保存目录授权失败会撤销暂存授权并回滚配置', () async {
+      final _MemoryConfigRepository repository = _MemoryConfigRepository(
+        ConfigDefaults.current,
+      );
+      var cancelCount = 0;
+      final ProviderContainer container = ProviderContainer(
+        overrides: _settingsOverrides(
+          repository,
+          activateSaveRootAccess: (_) async => false,
+          cancelPreparedSaveRootAccess: () async {
+            cancelCount += 1;
+          },
+        ),
+      );
+      addTearDown(container.dispose);
+
+      await container
+          .read(settingsPageControllerProvider.notifier)
+          .updateDefaultSavePath('/fixtures/Unavailable');
+
+      final state = container.read(settingsPageControllerProvider);
+      final payload = _payloadOf(state);
+      expect(repository.updateCount, 2);
+      expect(
+        repository.current.storage.defaultSavePath,
+        ConfigDefaults.current.storage.defaultSavePath,
+      );
+      expect(
+        payload.config.storage.defaultSavePath,
+        ConfigDefaults.current.storage.defaultSavePath,
+      );
+      expect(cancelCount, 1);
+      expect(payload.defaultSaveRootAuthorizationRequired, isTrue);
+      expect(
+        state.action.message,
+        SettingsNoticeCode.defaultSaveRootAuthorizationFailed.name,
+      );
+    });
+
+    test('默认保存目录选择与配置提交串行，后选授权不覆盖前一提交', () async {
+      final Completer<void> firstWrite = Completer<void>();
+      final _MemoryConfigRepository repository = _MemoryConfigRepository(
+        ConfigDefaults.current,
+        updateBarriers: <Completer<void>>[firstWrite],
+      );
+      var pickerCalls = 0;
+      final activatedPaths = <String>[];
+      final ProviderContainer container = ProviderContainer(
+        overrides: _settingsOverrides(
+          repository,
+          pickDirectory: ({String? initialDirectory}) async {
+            pickerCalls += 1;
+            return '/fixtures/second';
+          },
+          activateSaveRootAccess: (String path) async {
+            activatedPaths.add(path);
+            return true;
+          },
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        settingsPageControllerProvider.notifier,
+      );
+
+      final first = controller.updateDefaultSavePath('/fixtures/first');
+      await Future<void>.delayed(Duration.zero);
+      final second = controller.pickDefaultSavePath();
+      await Future<void>.delayed(Duration.zero);
+      expect(pickerCalls, 0);
+
+      firstWrite.complete();
+      await first;
+      await second;
+
+      expect(pickerCalls, 1);
+      expect(repository.updateCount, 2);
+      expect(activatedPaths, <String>['/fixtures/first', '/fixtures/second']);
+      expect(repository.current.storage.defaultSavePath, '/fixtures/second');
     });
   });
 }
 
 List<Override> _settingsOverrides(
   _MemoryConfigRepository repository, {
+  AndroidSafTreePort? treePort,
+  AndroidSafTreeOperations? treeOperations,
   AppCapability? capability,
   SettingsDirectoryPicker? pickDirectory,
+  bool defaultSaveRootAuthorizationRequired = false,
+  SettingsSaveRootAccessActivator? activateSaveRootAccess,
+  SettingsSaveRootAccessCanceller? cancelPreparedSaveRootAccess,
   Future<void> Function()? openAssociationManager,
   Future<void> Function()? openLogDirectory,
   Future<void> Function()? clearCache,
@@ -559,11 +893,19 @@ List<Override> _settingsOverrides(
   return <Override>[
     settingsPageDependenciesProvider.overrideWithValue(
       SettingsPageDependencies(
+        androidSafTreePort: treePort,
+        androidSafTreeOperations: treeOperations,
         config: repository.current,
         capability: capability ?? _desktopCapability(),
         updateConfig: repository.update,
         pickDirectory:
             pickDirectory ?? ({String? initialDirectory}) async => null,
+        defaultSaveRootAuthorizationRequired:
+            defaultSaveRootAuthorizationRequired,
+        activateSaveRootAccess:
+            activateSaveRootAccess ?? (String _) async => true,
+        cancelPreparedSaveRootAccess:
+            cancelPreparedSaveRootAccess ?? () async {},
         openAssociationManager: openAssociationManager ?? () async {},
         openLogDirectory: openLogDirectory ?? () async {},
         clearCache: clearCache ?? () async {},

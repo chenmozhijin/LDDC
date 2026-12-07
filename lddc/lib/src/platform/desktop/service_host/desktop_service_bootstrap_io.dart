@@ -1723,7 +1723,19 @@ class DesktopServiceBootstrap {
       return const DesktopServiceEntrypointResult.continueApp();
     }
 
-    await _infoWriter.writeInfo();
+    try {
+      await _infoWriter.writeInfo();
+    } on FileSystemException catch (error) {
+      // info.json 供外部插件发现启动命令。写入失败仍可启动 UI 和本地服务，
+      // 否则异常会在第一帧之前结束 Dart 入口，留下没有窗口的进程。
+      _bootstrapLogger.warning(
+        'unable to publish desktop service launch information',
+        fields: <String, Object?>{
+          'operation': error.message,
+          'osErrorCode': error.osError?.errorCode,
+        },
+      );
+    }
 
     if (launchArguments.getServicePort) {
       return _handleGetServicePort();

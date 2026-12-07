@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/app/app_feature_scopes.dart';
@@ -217,7 +217,7 @@ Widget _buildScopeApp(ProviderContainer container) {
     container: container,
     child: MaterialApp(
       locale: const Locale('zh'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: const Scaffold(body: AppBatchConvertPageScope()),
     ),
@@ -333,7 +333,7 @@ class _ExistingTargetFileIo implements BatchConvertFileIo {
   const _ExistingTargetFileIo();
 
   @override
-  Future<bool?> targetExists(BatchConvertTarget target) async => true;
+  Future<bool?> targetExists(FileSaveTarget target) async => true;
 
   @override
   Future<Uint8List> readBytes(BatchConvertSource source) {
@@ -343,7 +343,7 @@ class _ExistingTargetFileIo implements BatchConvertFileIo {
   @override
   Future<void> writeText({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String text,
     required bool allowOverwrite,
   }) {

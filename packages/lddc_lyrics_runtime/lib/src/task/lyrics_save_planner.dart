@@ -1,16 +1,10 @@
 import 'package:path/path.dart' as p;
-
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+import 'android_saf_save_paths.dart';
+import 'file_save_target.dart';
 import 'lyrics_path_template_formatter.dart';
-import 'lyrics_save_persistence.dart';
+import 'lyrics_save_modes.dart';
 
-/// 保存位置策略，供搜索、本地匹配和批量转换共用同一套路径规划。
-enum LyricsSaveDirectoryMode { folder, songDirectory, mirrorSourceRoot }
-
-/// 保存文件名策略，避免三个功能各自拼接模板和扩展名。
-enum LyricsSaveFileNameMode { templateBySong, templateByLyrics, sourceBasename }
-
-/// 保存规划失败原因。
 enum LyricsSavePlanErrorCode {
   missingSaveRoot,
   missingSongRoot,
@@ -19,54 +13,31 @@ enum LyricsSavePlanErrorCode {
   songOutsideRoot,
 }
 
-/// 歌词保存规划。
-///
-/// 这是纯计算模型，不做文件系统 IO。页面预览、已存在检查和真正写入都消费
-/// 同一份规划，避免预览路径与执行路径在批量场景下悄悄分叉。
-class LyricsSavePlan {
+/// 未取得远端命名信息时 target 为空，只有明确的预览占位，不能用于存在检查或写入。
+final class LyricsSavePlan {
   const LyricsSavePlan._({
     required this.lyricsFormat,
     required this.fileName,
     required this.displayPath,
-    required this.request,
-    required this.errorCode,
+    this.target,
+    this.errorCode,
   });
-
-  factory LyricsSavePlan.success({
-    required LyricsFormat lyricsFormat,
-    required String fileName,
-    required String displayPath,
-    required LyricsSaveRequest request,
-  }) {
-    return LyricsSavePlan._(
-      lyricsFormat: lyricsFormat,
-      fileName: fileName,
-      displayPath: displayPath,
-      request: request,
-      errorCode: null,
-    );
-  }
-
-  factory LyricsSavePlan.error(LyricsSavePlanErrorCode code) {
-    return LyricsSavePlan._(
-      lyricsFormat: LyricsFormat.lineByLineLrc,
-      fileName: '',
-      displayPath: '',
-      request: null,
-      errorCode: code,
-    );
-  }
-
+  factory LyricsSavePlan.error(LyricsSavePlanErrorCode code) =>
+      LyricsSavePlan._(
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+        fileName: '',
+        displayPath: '',
+        errorCode: code,
+      );
   final LyricsFormat lyricsFormat;
   final String fileName;
   final String displayPath;
-  final LyricsSaveRequest? request;
+  final FileSaveTarget? target;
   final LyricsSavePlanErrorCode? errorCode;
-
   bool get isSuccess => errorCode == null;
 }
 
-/// 歌词保存规划器：只负责字符串与请求模型计算，不触碰磁盘或平台通道。
+/// 唯一保存规划入口：只处理当前歌曲的小型元数据，不读取文件或保留作业内容。
 final class LyricsSavePlanner {
   const LyricsSavePlanner._();
 
@@ -76,19 +47,42 @@ final class LyricsSavePlanner {
     required SongInfo songInfo,
     required List<String> lyricLangs,
     required LyricsFormat lyricsFormat,
+    String? treeLabel,
   }) {
-    return _planTemplatePath(
-      folder: folder,
-      fileNameFormat: fileNameFormat,
-      songInfo: songInfo,
-      lyricLangs: lyricLangs,
-      lyricsFormat: lyricsFormat,
+    if (_isSaf(folder)) {
+      if (safDirectoryUri(treeUri: folder, directorySegments: const []) ==
+          null) {
+        return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingSaveRoot);
+      }
+      final fileName = LyricsPathTemplateFormatter.buildFileName(
+        fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
+        songInfo: songInfo,
+        lyricLangs: lyricLangs,
+      );
+      final target = SafDocumentTarget(
+        target: AndroidSafSaveTarget(
+          treeUri: folder,
+          directorySegments: const [],
+          treeLabel: treeLabel ?? '',
+        ),
+        fileName: fileName,
+      );
+      return _resolved(lyricsFormat, fileName, target);
+    }
+    final target = LocalFileTarget(
+      LyricsPathTemplateFormatter.buildPath(
+        folder: folder,
+        fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
+        songInfo: songInfo,
+        lyricLangs: lyricLangs,
+      ),
     );
+    return _resolved(lyricsFormat, target.fileName, target);
   }
 
   static LyricsSavePlan planLocalMatch({
-    required LyricsSaveDirectoryMode directoryMode,
-    required LyricsSaveFileNameMode fileNameMode,
+    required LocalMatchSaveMode directoryMode,
+    required LocalMatchFileNameMode fileNameMode,
     required SongInfo localInfo,
     required LyricsFormat lyricsFormat,
     required String fileNameFormat,
@@ -97,158 +91,150 @@ final class LyricsSavePlanner {
     required SongInfo? lyricsInfo,
     required bool allowLyricsPlaceholder,
     required String? songRootPath,
+    String? safRelativePath,
+    String? songTreeLabel,
+    String? saveTreeLabel,
   }) {
-    final String? localPath = localInfo.path;
-    if (localPath == null || localPath.trim().isEmpty) {
+    final sourcePath = localInfo.path;
+    if (sourcePath == null || sourcePath.trim().isEmpty) {
       return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingSongPath);
     }
-
-    late String folder;
-    switch (directoryMode) {
-      case LyricsSaveDirectoryMode.mirrorSourceRoot:
-        if (saveRootPath == null || saveRootPath.trim().isEmpty) {
-          return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingSaveRoot);
-        }
-        if (songRootPath == null || songRootPath.trim().isEmpty) {
-          return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingSongRoot);
-        }
-        final String normalizedLocalPath = p.normalize(localPath);
-        final String normalizedSongRoot = p.normalize(songRootPath);
-        if (!_isPlatformUri(normalizedLocalPath) &&
-            !_isPlatformUri(normalizedSongRoot) &&
-            !p.isWithin(normalizedSongRoot, normalizedLocalPath)) {
-          return LyricsSavePlan.error(LyricsSavePlanErrorCode.songOutsideRoot);
-        }
-        final String relativePath = p.relative(
-          normalizedLocalPath,
-          from: normalizedSongRoot,
-        );
-        folder = p.join(saveRootPath, p.dirname(relativePath));
-      case LyricsSaveDirectoryMode.songDirectory:
-        folder = p.dirname(localPath);
-      case LyricsSaveDirectoryMode.folder:
-        if (saveRootPath == null || saveRootPath.trim().isEmpty) {
-          return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingSaveRoot);
-        }
-        folder = saveRootPath;
+    final saf = _isSaf(sourcePath);
+    // 文档 ID 由 provider 分配。原名和层级都从扫描记录读取。
+    final sourceDocument = saf ? safRelativePath : sourcePath;
+    if (sourceDocument == null || sourceDocument.isEmpty) {
+      return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingSongPath);
     }
-    if (fileNameMode == LyricsSaveFileNameMode.sourceBasename &&
-        localInfo.fromCue) {
-      folder = p.join(folder, p.basenameWithoutExtension(localPath));
-    }
-
-    final String? fileName = _resolveLocalMatchFileName(
-      fileNameMode: fileNameMode,
-      localInfo: localInfo,
-      lyricsInfo: lyricsInfo,
-      fileNameFormat: fileNameFormat,
-      lyricsFormat: lyricsFormat,
-      lyricLangs: lyricLangs,
-      allowLyricsPlaceholder: allowLyricsPlaceholder,
+    final sourceStem = (saf ? p.posix : p.context).basenameWithoutExtension(
+      sourceDocument,
     );
-    if (fileName == null) {
+    String? folder;
+    AndroidSafSaveTarget? safDirectory;
+    if (saf) {
+      final resolved = resolveAndroidSafSaveTarget(
+        saveMode: directoryMode,
+        songPath: sourcePath,
+        songTreeUri: songRootPath ?? '',
+        songRelativePath: sourceDocument,
+        saveTreeUri: saveRootPath,
+        songTreeLabel: songTreeLabel,
+        saveTreeLabel: saveTreeLabel,
+      );
+      safDirectory = resolved.target;
+      if (safDirectory == null) {
+        return LyricsSavePlan.error(switch (resolved.failure) {
+          AndroidSafSaveTargetFailure.missingSaveTree =>
+            LyricsSavePlanErrorCode.missingSaveRoot,
+          AndroidSafSaveTargetFailure.songOutsideTree =>
+            LyricsSavePlanErrorCode.songOutsideRoot,
+          _ => LyricsSavePlanErrorCode.missingSongRoot,
+        });
+      }
+    } else {
+      switch (directoryMode) {
+        case LocalMatchSaveMode.mirror:
+          if (saveRootPath == null || saveRootPath.trim().isEmpty) {
+            return LyricsSavePlan.error(
+              LyricsSavePlanErrorCode.missingSaveRoot,
+            );
+          }
+          if (songRootPath == null || songRootPath.trim().isEmpty) {
+            return LyricsSavePlan.error(
+              LyricsSavePlanErrorCode.missingSongRoot,
+            );
+          }
+          if (!p.isWithin(
+            p.normalize(p.absolute(songRootPath)),
+            p.normalize(p.absolute(sourcePath)),
+          )) {
+            return LyricsSavePlan.error(
+              LyricsSavePlanErrorCode.songOutsideRoot,
+            );
+          }
+          folder = p.join(
+            saveRootPath,
+            p.dirname(p.relative(sourcePath, from: songRootPath)),
+          );
+        case LocalMatchSaveMode.song:
+          folder = p.dirname(sourcePath);
+        case LocalMatchSaveMode.specify:
+          if (saveRootPath == null || saveRootPath.trim().isEmpty) {
+            return LyricsSavePlan.error(
+              LyricsSavePlanErrorCode.missingSaveRoot,
+            );
+          }
+          folder = saveRootPath;
+      }
+    }
+
+    final needsLyrics =
+        fileNameMode == LocalMatchFileNameMode.formatByLyrics ||
+        (fileNameMode == LocalMatchFileNameMode.song && localInfo.fromCue);
+    final pending = needsLyrics && lyricsInfo == null;
+    if (pending && !allowLyricsPlaceholder) {
       return LyricsSavePlan.error(LyricsSavePlanErrorCode.missingLyricsInfo);
     }
-
-    final SongInfo requestSongInfo =
-        fileNameMode == LyricsSaveFileNameMode.templateByLyrics &&
-            lyricsInfo != null
-        ? lyricsInfo
-        : localInfo;
-    return LyricsSavePlan.success(
-      lyricsFormat: lyricsFormat,
-      fileName: fileName,
-      displayPath: p.normalize(
-        p.join(LyricsPathTemplateFormatter.sanitizePath(folder), fileName),
-      ),
-      request: LyricsSaveRequest(
-        songInfo: requestSongInfo,
-        lyricLangs: lyricLangs,
-        lyricsFormat: lyricsFormat,
-        fileNameFormat: fileNameFormat,
-      ),
-    );
-  }
-
-  static LyricsSavePlan _planTemplatePath({
-    required String folder,
-    required String fileNameFormat,
-    required SongInfo songInfo,
-    required List<String> lyricLangs,
-    required LyricsFormat lyricsFormat,
-  }) {
-    final String fileName = LyricsPathTemplateFormatter.buildFileName(
-      fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
-      songInfo: songInfo,
-      lyricLangs: lyricLangs,
-    );
-    final String displayPath = LyricsPathTemplateFormatter.buildPath(
-      folder: folder,
-      fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
-      songInfo: songInfo,
-      lyricLangs: lyricLangs,
-    );
-    return LyricsSavePlan.success(
-      lyricsFormat: lyricsFormat,
-      fileName: fileName,
-      displayPath: displayPath,
-      request: LyricsSaveRequest(
-        songInfo: songInfo,
-        lyricLangs: lyricLangs,
-        lyricsFormat: lyricsFormat,
-        fileNameFormat: fileNameFormat,
-      ),
-    );
-  }
-
-  static String? _resolveLocalMatchFileName({
-    required LyricsSaveFileNameMode fileNameMode,
-    required SongInfo localInfo,
-    required SongInfo? lyricsInfo,
-    required String fileNameFormat,
-    required LyricsFormat lyricsFormat,
-    required List<String> lyricLangs,
-    required bool allowLyricsPlaceholder,
-  }) {
-    final String? localPath = localInfo.path;
-    switch (fileNameMode) {
-      case LyricsSaveFileNameMode.sourceBasename:
-        if (localInfo.fromCue) {
-          if (lyricsInfo == null) {
-            return allowLyricsPlaceholder
-                ? '$fileNameFormat${lyricsFormat.ext}'
-                : null;
-          }
-          return LyricsPathTemplateFormatter.buildFileName(
+    final fileName = pending
+        ? '$fileNameFormat${lyricsFormat.ext}'
+        : (fileNameMode == LocalMatchFileNameMode.song && !localInfo.fromCue ||
+              fileNameMode == LocalMatchFileNameMode.formatBySong &&
+                  !localInfo.fromCue &&
+                  (localInfo.title == null || localInfo.title!.isEmpty))
+        ? LyricsPathTemplateFormatter.sanitizeFileName(
+            '$sourceStem${lyricsFormat.ext}',
+          )
+        : LyricsPathTemplateFormatter.buildFileName(
             fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
-            songInfo: localInfo,
+            songInfo: fileNameMode == LocalMatchFileNameMode.formatByLyrics
+                ? lyricsInfo!
+                : localInfo,
             lyricLangs: lyricLangs,
           );
-        }
-        return '${p.basenameWithoutExtension(localPath ?? '')}${lyricsFormat.ext}';
-      case LyricsSaveFileNameMode.templateByLyrics:
-        if (lyricsInfo == null) {
-          return allowLyricsPlaceholder
-              ? '$fileNameFormat${lyricsFormat.ext}'
-              : null;
-        }
-        return LyricsPathTemplateFormatter.buildFileName(
-          fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
-          songInfo: lyricsInfo,
-          lyricLangs: lyricLangs,
+
+    if (fileNameMode == LocalMatchFileNameMode.song && localInfo.fromCue) {
+      final disc = LyricsPathTemplateFormatter.sanitizeFileName(sourceStem);
+      if (safDirectory != null) {
+        safDirectory = AndroidSafSaveTarget(
+          treeUri: safDirectory.treeUri,
+          directorySegments: [...safDirectory.directorySegments, disc],
+          treeLabel: safDirectory.treeLabel,
         );
-      case LyricsSaveFileNameMode.templateBySong:
-        if (!localInfo.fromCue &&
-            (localInfo.title == null || localInfo.title!.isEmpty)) {
-          return '${p.basenameWithoutExtension(localPath ?? '')}${lyricsFormat.ext}';
-        }
-        return LyricsPathTemplateFormatter.buildFileName(
-          fileNameFormat: '$fileNameFormat${lyricsFormat.ext}',
-          songInfo: localInfo,
-          lyricLangs: lyricLangs,
-        );
+      } else {
+        folder = p.join(folder!, disc);
+      }
     }
+    if (safDirectory != null) {
+      final target = SafDocumentTarget(
+        target: safDirectory,
+        fileName: fileName,
+      );
+      return LyricsSavePlan._(
+        lyricsFormat: lyricsFormat,
+        fileName: fileName,
+        displayPath: target.displayPath,
+        target: pending ? null : target,
+      );
+    }
+    final target = LocalFileTarget(
+      p.join(LyricsPathTemplateFormatter.sanitizePath(folder!), fileName),
+    );
+    return LyricsSavePlan._(
+      lyricsFormat: lyricsFormat,
+      fileName: fileName,
+      displayPath: target.displayPath,
+      target: pending ? null : target,
+    );
   }
 
-  static bool _isPlatformUri(String value) => value.contains('://');
+  static LyricsSavePlan _resolved(
+    LyricsFormat format,
+    String name,
+    FileSaveTarget target,
+  ) => LyricsSavePlan._(
+    lyricsFormat: format,
+    fileName: name,
+    displayPath: target.displayPath,
+    target: target,
+  );
+  static bool _isSaf(String path) => Uri.tryParse(path)?.scheme == 'content';
 }

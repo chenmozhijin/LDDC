@@ -123,7 +123,11 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
 
   @override
   LocalMatchPageState build() {
+    final revoked = _dependencies.androidSafTreeOperations.revoked.listen(
+      _onTreeRevoked,
+    );
     ref.onDispose(() {
+      unawaited(revoked.cancel());
       // provider 销毁时让所有 await 后返回的旧任务失效，并通知 use case 尽快停止。
       // `IndexedStack` 会延长页面生命周期，但测试容器、应用退出或 provider override
       // 仍可能触发 dispose，所以这里仍是最后一道泄漏保护。
@@ -918,6 +922,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
   }
 
   Future<void> _scanAndroidTree(AndroidSafTreeToken tree) async {
+    AndroidSafTreeOperation? operation;
     final int generation = _epochs.next(_taskEpochKey);
     final LocalMatchCancellationToken token = _replaceCancellationToken();
     _androidBatchCheckpoint = null;
@@ -942,6 +947,10 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
       clearNotice: true,
     );
     try {
+      operation = _dependencies.androidSafTreeOperations.register(
+        treeUris: [tree.uri],
+        cancel: token.cancel,
+      );
       final LocalMatchAndroidScanOutcome outcome = await _executionCoordinator
           .scanAndroid(
             rootTree: tree,
@@ -1030,7 +1039,31 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
       if (_isCurrentTask(generation)) {
         _activeCancellationToken = null;
       }
+      operation?.finish();
     }
+  }
+
+  void _onTreeRevoked(String uri) {
+    final key = AndroidSafTreeOperations.treeKey(uri);
+    final source = state.androidTreeToken?.uri;
+    final destination = state.androidSaveTreeToken?.uri;
+    final sourceRevoked =
+        source != null && AndroidSafTreeOperations.treeKey(source) == key;
+    final saveRevoked =
+        destination != null &&
+        AndroidSafTreeOperations.treeKey(destination) == key;
+    if (!sourceRevoked && !saveRevoked) return;
+    // 作业已经退出才收到通知；只撤销选择和恢复位置，保留用户已得到的结果。
+    _androidBatchCheckpoint = null;
+    state = state.copyWith(
+      clearAndroidTreeToken: sourceRevoked,
+      clearAndroidSaveTreeToken: saveRevoked,
+    );
+    unawaited(_refreshQueuePreviews());
+    _emitNotice(
+      LocalMatchNoticeCode.safPermissionRevoked,
+      PageNoticeSeverity.warning,
+    );
   }
 
   Future<void> _runMatch() async {
@@ -1059,6 +1092,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
                 songInfo: item.songInfo,
                 rootPath: item.songRootPath,
                 displayPath: item.displaySongPath,
+                safRelativePath: item.safRelativePath,
               ),
             )
             .toList(growable: false),
@@ -1140,6 +1174,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
   }
 
   Future<void> _runAndroidBatchMatch() async {
+    AndroidSafTreeOperation? operation;
     final AndroidSafTreeToken? tree = state.androidTreeToken;
     if (tree == null) {
       _emitNotice(
@@ -1169,6 +1204,14 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
     );
     _applyStatusSnapshot(checkpoint.statuses);
     try {
+      operation = _dependencies.androidSafTreeOperations.register(
+        treeUris: [
+          tree.uri,
+          if (state.androidSaveTreeToken != null)
+            state.androidSaveTreeToken!.uri,
+        ],
+        cancel: token.cancel,
+      );
       final AndroidSafLocalMatchBatchResult result = await _executionCoordinator
           .runAndroid(
             rootTree: tree,
@@ -1258,6 +1301,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
       if (_isCurrentTask(generation)) {
         _activeCancellationToken = null;
       }
+      operation?.finish();
     }
   }
 
@@ -1280,10 +1324,8 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
     final int generation = _epochs.next(_previewEpochKey);
     final List<LocalMatchQueueItem> items = _queueItems;
     if (items.isEmpty) {
-      state = state.copyWith(isRefreshingPreview: false);
       return;
     }
-    state = state.copyWith(isRefreshingPreview: true);
     final List<LocalMatchQueueItem> nextItems = List<LocalMatchQueueItem>.from(
       items,
     );
@@ -1303,7 +1345,6 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
       }
     }
     _setQueueItems(nextItems);
-    state = state.copyWith(isRefreshingPreview: false);
   }
 
   LocalMatchQueueItem _buildDesktopPreview(LocalMatchQueueItem item) {
@@ -1319,7 +1360,11 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
 
   LocalMatchQueueItem _withAndroidSavePlan(LocalMatchQueueItem item) {
     final LocalMatchSavePlan savePlan = _previewSaveCoordinator
-        .buildAndroidSavePlan(item.songInfo, _previewOptions);
+        .buildAndroidSavePlan(
+          item.songInfo,
+          _previewOptions,
+          safRelativePath: item.safRelativePath,
+        );
     return item.copyWith(savePlan: savePlan);
   }
 
@@ -1401,6 +1446,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
         lastStatus: null,
         outputPath: null,
         displaySongPath: entry.displayPath,
+        safRelativePath: entry.safRelativePath,
       );
       if (existingById.containsKey(item.id)) {
         continue;
@@ -1479,7 +1525,11 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
       minScore: state.minScore,
       sources: state.selectedSources,
       skipExistingLyrics: state.skipExistingLyrics,
-      saveRootPath: state.saveRootPath,
+      saveRootPath: state.isAndroidMode
+          ? state.androidSaveTreeToken?.uri
+          : state.saveRootPath,
+      songTreeLabel: state.androidTreeToken?.displayName,
+      saveTreeLabel: state.androidSaveTreeToken?.displayName,
       fileNameFormat: _config.lyrics.fileNameFormat,
       skipInstLyrics: _config.match.skipInst,
       id3Version: _config.lyrics.id3Version,
@@ -1495,12 +1545,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
     if (songTree == null) {
       return null;
     }
-    // 保存目标不再隐式写树根：模式与保存根树一并交给实现，由它推导每首歌的落点。
-    return _dependencies.androidLyricsPersistenceFactory(
-      songTree,
-      state.androidSaveTreeToken,
-      state.saveMode,
-    );
+    return _dependencies.androidLyricsPersistenceFactory();
   }
 
   List<LocalMatchRunValidationIssue> _validateBeforeRun() {
@@ -1523,6 +1568,7 @@ class LocalMatchPageController extends Notifier<LocalMatchPageState> {
               songInfo: item.songInfo,
               rootPath: item.songRootPath,
               displayPath: item.displaySongPath,
+              safRelativePath: item.safRelativePath,
             ),
           )
           .toList(growable: false),

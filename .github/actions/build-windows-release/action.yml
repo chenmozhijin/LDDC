@@ -1,0 +1,32 @@
+name: Build LDDC Windows Release
+description: 构建 Windows x64 Release 并使用包含 ANGLE 修复的引擎
+inputs:
+  target:
+    description: 应用的 Dart 入口
+    default: lib/main.dart
+runs:
+  using: composite
+  steps:
+    - name: Cache Windows Release engine
+      id: engine-cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/lddc-engine/flutter_windows.dll
+        key: lddc-engine-windows-x64-${{ hashFiles('.github/actions/build-windows-release/build-engine.ps1') }}
+    - name: Build Flutter engine from source
+      if: steps.engine-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        & (Join-Path $env:GITHUB_ACTION_PATH 'build-engine.ps1') `
+          -WorkDirectory (Join-Path $env:RUNNER_TEMP 'lddc-engine')
+    - name: Build Windows Release
+      shell: pwsh
+      working-directory: lddc
+      env:
+        LDDC_WINDOWS_BUILD_TARGET: ${{ inputs.target }}
+      run: |
+        flutter build windows --release --no-pub -t $env:LDDC_WINDOWS_BUILD_TARGET
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # 保留同版本 SDK 生成的 Dart AOT 与插件，打包时使用带 ANGLE 修复的运行时。
+        Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'lddc-engine/flutter_windows.dll') `
+          -Destination 'build/windows/x64/runner/Release/flutter_windows.dll' -Force

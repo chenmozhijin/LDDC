@@ -45,6 +45,12 @@ def app_version() -> str:
     return f"{base}-{prerelease}" if prerelease else base
 
 
+def debian_package_version(version: str) -> str:
+    """把 SemVer 预发布段转换成 dpkg 可正确排序的 tilde 前缀。"""
+    base, prerelease, _build = _split_version(version)
+    return f"{base}~{prerelease}" if prerelease else base
+
+
 def _metadata() -> dict[str, str]:
     return json.loads(METADATA_PATH.read_text(encoding="utf-8"))
 
@@ -281,6 +287,8 @@ def package_linux_deb(bundle_dir: Path, arch: str, out_dir: Path) -> Path:
 
     metadata = _metadata()
     version = app_version()
+    package_version = debian_package_version(_read_pubspec_version())
+    runtime_dependencies = _linux_runtime_dependencies(bundle)
     deb_path = out_dir / f"LDDC_{version}_{arch}.deb"
 
     with tempfile.TemporaryDirectory() as staging_raw:
@@ -321,10 +329,11 @@ def package_linux_deb(bundle_dir: Path, arch: str, out_dir: Path) -> Path:
 
         (control_dir / "control").write_text(
             f"Package: LDDC\n"
-            f"Version: {version}\n"
+            f"Version: {package_version}\n"
             f"Architecture: {arch}\n"
             f"Maintainer: {metadata['publisher']}\n"
             f"Description: {metadata['description']}\n"
+            f"Depends: {runtime_dependencies}\n"
             "Homepage: https://github.com/chenmozhijin/LDDC\n",
             encoding="utf-8",
             newline="\n",
@@ -347,6 +356,67 @@ def _verify_deb(deb_path: Path) -> None:
     for required in ("usr/lib/LDDC/lddc", "usr/bin/LDDC", "usr/share/applications/LDDC.desktop"):
         if required not in listing.stdout:
             raise SystemExit(f"{deb_path.name} 缺少必需条目：{required}")
+    dependencies = subprocess.run(
+        ["dpkg-deb", "--field", str(deb_path), "Depends"],
+        capture_output=True,
+        text=True,
+    )
+    if dependencies.returncode != 0 or not dependencies.stdout.strip():
+        raise SystemExit(f"{deb_path.name} 缺少有效的 ELF 运行时 Depends")
+
+
+def _linux_runtime_dependencies(bundle: Path) -> str:
+    elf_files: list[Path] = []
+    for path in bundle.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as handle:
+                if handle.read(4) == b"\x7fELF":
+                    elf_files.append(path)
+    if not elf_files:
+        raise SystemExit("Linux bundle 中没有 ELF 文件，无法推导运行时依赖")
+
+    library_dirs = sorted({str(path.parent.resolve()) for path in elf_files})
+    command = ["dpkg-shlibdeps", "-O"]
+    command.extend(f"-l{directory}" for directory in library_dirs)
+    command.extend(f"-e{path}" for path in elf_files)
+    with tempfile.TemporaryDirectory(prefix="lddc-shlibdeps-") as temporary_directory:
+        analysis_root = Path(temporary_directory)
+        control_directory = analysis_root / "debian"
+        control_directory.mkdir()
+        # dpkg-shlibdeps 需要 package stanza 才会输出 shlibs:Depends。
+        # 使用临时 control 提供包名上下文，不修改源码树或发布 bundle。
+        (control_directory / "control").write_text(
+            "Source: LDDC\n"
+            "Section: utils\n"
+            "Priority: optional\n"
+            "Maintainer: LDDC <noreply@example.invalid>\n"
+            "Standards-Version: 4.6.0\n"
+            "\n"
+            "Package: LDDC\n"
+            "Architecture: any\n"
+            "Depends: ${shlibs:Depends}\n"
+            "Description: LDDC runtime dependency analysis\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        result = subprocess.run(
+            command,
+            cwd=analysis_root,
+            capture_output=True,
+            text=True,
+        )
+    if result.returncode != 0:
+        raise SystemExit(
+            "从 Linux ELF 推导 Depends 失败：\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+
+    for line in result.stdout.splitlines():
+        if line.startswith("shlibs:Depends="):
+            dependencies = line.partition("=")[2].strip()
+            if dependencies:
+                return dependencies
+    raise SystemExit("dpkg-shlibdeps 未返回任何运行时 Depends")
 
 
 # ------------------------------------------------------- Android / iOS / Web

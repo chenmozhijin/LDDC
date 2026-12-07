@@ -26,6 +26,7 @@ final class LyricsLanguageRegistry {
   static const String translation = 'ts';
   static const String romanized = 'roma';
   static const String legacyLddcTranslation = 'LDDC_ts';
+  static const String neteaseYrcTranslation = 'ytlrc';
 
   static const List<LyricsLanguageDescriptor> defaultDescriptors =
       <LyricsLanguageDescriptor>[
@@ -95,6 +96,12 @@ final class LyricsLanguageRegistry {
     if (normalized == translation &&
         lyrics.data.containsKey(legacyLddcTranslation)) {
       return legacyLddcTranslation;
+    }
+    // 网易云仅提供 YRC 译文时，仍使用现有的译文选项。
+    if (normalized == translation &&
+        lyrics.source == Source.ne &&
+        (lyrics.data[neteaseYrcTranslation]?.isNotEmpty ?? false)) {
+      return neteaseYrcTranslation;
     }
     return null;
   }

@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart' show ValueKey;
+import 'package:material_ui/material_ui.dart' show ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/app/shell/app_shell_route.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';

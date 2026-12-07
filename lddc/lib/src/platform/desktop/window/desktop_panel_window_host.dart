@@ -48,6 +48,7 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
   final Map<_PanelWindowKey, int> _creationTokens = <_PanelWindowKey, int>{};
   DesktopPanelWindowIntentHandler? _intentHandler;
   bool _disposed = false;
+  bool _panelShellDisposed = false;
   Future<void>? _disposeFuture;
 
   @override
@@ -55,19 +56,55 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
     _intentHandler = handler;
   }
 
-  Future<void> dispose() => _disposeFuture ??= _dispose();
+  Future<void> dispose() {
+    final Future<void>? activeDispose = _disposeFuture;
+    if (activeDispose != null) {
+      return activeDispose;
+    }
+    late final Future<void> disposeFuture;
+    disposeFuture = _dispose().whenComplete(() {
+      if (identical(_disposeFuture, disposeFuture)) {
+        _disposeFuture = null;
+      }
+    });
+    _disposeFuture = disposeFuture;
+    return disposeFuture;
+  }
 
   Future<void> _dispose() async {
+    if (_disposed &&
+        _entries.isEmpty &&
+        _creations.isEmpty &&
+        _panelShellDisposed) {
+      return;
+    }
     _disposed = true;
     _intentHandler = null;
     final List<_PanelWindowKey> keys = <_PanelWindowKey>{
       ..._entries.keys,
       ..._creations.keys,
     }.toList(growable: false);
+    Object? failure;
+    StackTrace? failureStack;
     for (final _PanelWindowKey key in keys) {
-      await destroyPanel(instanceId: key.instanceId, panelId: key.panelId);
+      try {
+        await destroyPanel(instanceId: key.instanceId, panelId: key.panelId);
+      } catch (error, stack) {
+        // 单个原生窗口失败不能跳过其他句柄，失败状态由 registry 保留为 unreachable。
+        failure ??= error;
+        failureStack ??= stack;
+      }
     }
-    _panelShellPort.dispose();
+    if (_entries.isEmpty && _creations.isEmpty) {
+      try {
+        _panelShellPort.dispose();
+        _panelShellDisposed = true;
+      } catch (error, stack) {
+        failure ??= error;
+        failureStack ??= stack;
+      }
+    }
+    if (failure != null) Error.throwWithStackTrace(failure, failureStack!);
   }
 
   @override
@@ -144,19 +181,37 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
   }) async {
     final _PanelWindowKey key = (instanceId: instanceId, panelId: panelId);
     _creationTokens[key] = (_creationTokens[key] ?? 0) + 1;
-    final Future<_EmbeddedPanelEntry>? creating = _creations.remove(key);
-    final _EmbeddedPanelEntry? existing = _entries.remove(key);
+    final bool allowRetry = _disposed;
+    final Future<_EmbeddedPanelEntry>? creating = allowRetry
+        ? _creations[key]
+        : _creations.remove(key);
+    final _EmbeddedPanelEntry? existing = _entries[key];
     if (existing != null) {
       await _destroyEntry(key, existing);
+      _entries.remove(key);
     }
     if (creating != null) {
+      _EmbeddedPanelEntry? created;
       try {
-        final _EmbeddedPanelEntry created = await creating;
-        if (!identical(existing, created)) {
-          await _destroyEntry(key, created);
+        created = await creating;
+      } on _EmbeddedPanelCreationCancelled {
+        if (_entries.containsKey(key)) {
+          rethrow;
         }
       } on Object {
+        if (_entries.containsKey(key)) {
+          rethrow;
+        }
         // 创建失败路径已经自行清理原生 root 与 channel。
+      }
+      if (created != null && !identical(existing, created)) {
+        try {
+          await _destroyEntry(key, created);
+          _entries.remove(key);
+        } on Object {
+          _entries[key] = created;
+          rethrow;
+        }
       }
     }
   }
@@ -193,8 +248,13 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
     try {
       final _EmbeddedPanelEntry entry = await future;
       if (_disposed || (_creationTokens[key] ?? 0) != token) {
-        await _destroyEntry(key, entry);
-        throw StateError('embedded panel 创建已取消');
+        try {
+          await _destroyEntry(key, entry);
+        } on Object {
+          _entries[key] = entry;
+          rethrow;
+        }
+        throw _EmbeddedPanelCreationCancelled(key);
       }
       _entries[key] = entry;
       return entry;
@@ -251,7 +311,7 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
       entry.surface = surface;
       await entry.runtimeReady.future.timeout(_channelOperationTimeout);
       if (_disposed || (_creationTokens[key] ?? 0) != creationToken) {
-        throw StateError('embedded panel 创建已取消');
+        throw _EmbeddedPanelCreationCancelled(key);
       }
       await _sendSurfaceState(entry);
       _lifecycleRegistry.upsertObserved(
@@ -270,22 +330,38 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
           ' error=$cleanupError stack=$cleanupStackTrace',
         );
       }
+      bool nativeCleanupFailed = false;
       try {
         await _panelShellPort.destroyPanel(
           instanceId: key.instanceId,
           panelId: key.panelId,
         );
       } on Object catch (cleanupError, cleanupStackTrace) {
+        nativeCleanupFailed = true;
+        entry
+          ..destroyed = true
+          ..nativeDestroyFailed = true;
+        _entries[key] = entry;
         _panelHostLogger.warning(
           'panel native cleanup failed after create error'
           ' instance=${key.instanceId} panel=${key.panelId}'
           ' error=$cleanupError stack=$cleanupStackTrace',
         );
+        if (_disposed) {
+          Error.throwWithStackTrace(cleanupError, cleanupStackTrace);
+        }
       }
-      _lifecycleRegistry.markUnreachable(
-        ref,
-        reason: 'embedded-panel-create-failed',
-      );
+      if (nativeCleanupFailed) {
+        _lifecycleRegistry.markUnreachable(
+          ref,
+          reason: 'embedded-panel-create-failed',
+        );
+      } else {
+        _lifecycleRegistry.markClosed(
+          ref,
+          reason: 'embedded-panel-create-failed',
+        );
+      }
       Error.throwWithStackTrace(error, stackTrace);
     }
   }
@@ -521,26 +597,46 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
     _PanelWindowKey key,
     _EmbeddedPanelEntry entry,
   ) async {
-    if (entry.destroyed) {
+    final Future<void>? activeDestroy = entry.destroyFuture;
+    if (activeDestroy != null) {
+      return activeDestroy;
+    }
+    late final Future<void> destroyFuture;
+    destroyFuture = _destroyEntryOnce(key, entry).whenComplete(() {
+      if (identical(entry.destroyFuture, destroyFuture)) {
+        entry.destroyFuture = null;
+      }
+    });
+    entry.destroyFuture = destroyFuture;
+    return destroyFuture;
+  }
+
+  Future<void> _destroyEntryOnce(
+    _PanelWindowKey key,
+    _EmbeddedPanelEntry entry,
+  ) async {
+    if (entry.destroyed && !entry.nativeDestroyFailed) {
       return;
     }
-    entry.destroyed = true;
-    entry.presentationWaiter?.completeSuperseded();
-    entry.presentationWaiter = null;
-    _lifecycleRegistry.markCommandIssued(
-      entry.ref,
-      observedState: DesktopWindowObservedState.closing,
-      desiredState: DesktopWindowDesiredState.absent,
-      reason: 'embedded-panel-destroy-issued',
-    );
-    try {
-      await entry.channel.setMethodCallHandler(null);
-    } on Object catch (error, stackTrace) {
-      _panelHostLogger.warning(
-        'panel channel detach failed during destroy'
-        ' instance=${key.instanceId} panel=${key.panelId}'
-        ' error=$error stack=$stackTrace',
+    if (!entry.destroyed) {
+      entry.destroyed = true;
+      entry.presentationWaiter?.completeSuperseded();
+      entry.presentationWaiter = null;
+      _lifecycleRegistry.markCommandIssued(
+        entry.ref,
+        observedState: DesktopWindowObservedState.closing,
+        desiredState: DesktopWindowDesiredState.absent,
+        reason: 'embedded-panel-destroy-issued',
       );
+      try {
+        await entry.channel.setMethodCallHandler(null);
+      } on Object catch (error, stackTrace) {
+        _panelHostLogger.warning(
+          'panel channel detach failed during destroy'
+          ' instance=${key.instanceId} panel=${key.panelId}'
+          ' error=$error stack=$stackTrace',
+        );
+      }
     }
     try {
       await _panelShellPort.destroyPanel(
@@ -548,12 +644,14 @@ class WindowsEmbeddedPanelWindowHost implements DesktopPanelWindowHostPort {
         panelId: key.panelId,
       );
     } on Object catch (error, stackTrace) {
+      entry.nativeDestroyFailed = true;
       _lifecycleRegistry.markUnreachable(
         entry.ref,
         reason: 'embedded-panel-destroy-failed',
       );
       Error.throwWithStackTrace(error, stackTrace);
     }
+    entry.nativeDestroyFailed = false;
     _lifecycleRegistry.markClosed(
       entry.ref,
       reason: 'embedded-panel-destroyed',
@@ -594,6 +692,13 @@ class _EmbeddedPanelEntry {
   bool nativeVisible = false;
   bool visibilityDirty = false;
   bool destroyed = false;
+  bool nativeDestroyFailed = false;
+  Future<void>? destroyFuture;
+}
+
+class _EmbeddedPanelCreationCancelled extends StateError {
+  _EmbeddedPanelCreationCancelled(_PanelWindowKey key)
+    : super('embedded panel 创建已取消: ${key.instanceId}/${key.panelId}');
 }
 
 class _PanelPresentationTarget {
@@ -653,7 +758,8 @@ bool _panelSessionEquals(
       left.showFurigana == right.showFurigana &&
       left.refreshRate == right.refreshRate &&
       left.visible == right.visible &&
-      desktopWindowActionEquals(left.actions, right.actions);
+      desktopWindowActionEquals(left.actions, right.actions) &&
+      left.appConfiguration == right.appConfiguration;
 }
 
 bool _panelAnchorEquals(

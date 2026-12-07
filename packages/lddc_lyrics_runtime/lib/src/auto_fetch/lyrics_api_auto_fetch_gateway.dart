@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../lyrics_source/lyrics_source.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'auto_fetch_models.dart';
+import '../network/request_cancellation.dart';
 
 /// 将 [LyricsClient] 适配为自动获取所需的最小网关。
 class LyricsApiAutoFetchGateway implements AutoFetchLyricsGateway {
@@ -20,6 +21,7 @@ class LyricsApiAutoFetchGateway implements AutoFetchLyricsGateway {
       source: source,
       keyword: keyword,
       searchType: searchType,
+      cancellationToken: RequestCancellationToken.current,
     );
     final List<SongInfo> songs = result.whereType<SongInfo>().toList(
       growable: false,
@@ -52,6 +54,9 @@ class LyricsApiAutoFetchGateway implements AutoFetchLyricsGateway {
 
   @override
   Future<Lyrics> getLyrics(SongInfo info) {
-    return _lyricsApi.getLyrics(info: info);
+    return _lyricsApi.getLyrics(
+      info: info,
+      cancellationToken: RequestCancellationToken.current,
+    );
   }
 }

@@ -398,6 +398,9 @@ final class DesktopSessionConfigState {
     bool showFurigana = true,
     int refreshRate = -1,
     WindowRect? windowRect,
+    String? appLocaleTag,
+    String appThemeMode = 'auto',
+    int appConfigurationRevision = 0,
   }) {
     return DesktopSessionConfigState._(
       songConfig: _freezeObjectMap(songConfig, argumentName: 'songConfig'),
@@ -411,6 +414,9 @@ final class DesktopSessionConfigState {
       showFurigana: showFurigana,
       refreshRate: refreshRate,
       windowRect: windowRect,
+      appLocaleTag: appLocaleTag,
+      appThemeMode: appThemeMode,
+      appConfigurationRevision: appConfigurationRevision,
     );
   }
 
@@ -432,6 +438,9 @@ final class DesktopSessionConfigState {
     this.showFurigana = true,
     this.refreshRate = -1,
     this.windowRect,
+    this.appLocaleTag,
+    this.appThemeMode = 'auto',
+    this.appConfigurationRevision = 0,
   });
 
   static const DesktopSessionConfigState defaults =
@@ -448,6 +457,17 @@ final class DesktopSessionConfigState {
   final bool showFurigana;
   final int refreshRate;
   final WindowRect? windowRect;
+  final String? appLocaleTag;
+  final String appThemeMode;
+  final int appConfigurationRevision;
+
+  DesktopWindowAppConfiguration get subWindowAppConfiguration {
+    return DesktopWindowAppConfiguration(
+      revision: appConfigurationRevision,
+      localeTag: appLocaleTag,
+      themeMode: appThemeMode,
+    );
+  }
 
   int get offsetMs {
     return DynamicReader.asInt(songConfig['offset']) ?? 0;
@@ -483,6 +503,10 @@ final class DesktopSessionConfigState {
     bool? showFurigana,
     int? refreshRate,
     WindowRect? windowRect,
+    String? appLocaleTag,
+    bool clearAppLocaleTag = false,
+    String? appThemeMode,
+    int? appConfigurationRevision,
   }) {
     return DesktopSessionConfigState._(
       songConfig: songConfig == null
@@ -506,6 +530,12 @@ final class DesktopSessionConfigState {
       showFurigana: showFurigana ?? this.showFurigana,
       refreshRate: refreshRate ?? this.refreshRate,
       windowRect: windowRect ?? this.windowRect,
+      appLocaleTag: clearAppLocaleTag
+          ? null
+          : appLocaleTag ?? this.appLocaleTag,
+      appThemeMode: appThemeMode ?? this.appThemeMode,
+      appConfigurationRevision:
+          appConfigurationRevision ?? this.appConfigurationRevision,
     );
   }
 

@@ -10,10 +10,16 @@ String settingsNoticeText(BuildContext context, String codeName) {
   }
   final l10n = context.l10n;
   return switch (code) {
+    SettingsNoticeCode.safPermissionReleased =>
+      l10n.settingsSafPermissionsReleased,
+    SettingsNoticeCode.safPermissionReleaseFailed =>
+      l10n.settingsSafPermissionsReleaseFailed,
     SettingsNoticeCode.defaultSavePathUpdated =>
       l10n.settingsNoticeDefaultSavePathUpdated,
     SettingsNoticeCode.defaultSavePathRestored =>
       l10n.settingsNoticeDefaultSavePathRestored,
+    SettingsNoticeCode.defaultSaveRootAuthorizationFailed =>
+      l10n.settingsNoticeDefaultSaveRootAuthorizationFailed,
     // 复用通用的"当前平台不支持此操作"：安卓端没有"选择文件夹返回路径"的能力，
     // 这里把能力缺失如实告诉用户。
     SettingsNoticeCode.directoryPickerUnsupported =>

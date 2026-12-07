@@ -6,7 +6,10 @@ import 'ne_http_transport.dart';
 import 'qm_http_transport.dart';
 
 KgHttpTransport createDefaultKgHttpTransport() {
-  return KgHttpTransportAdapter(IoHttpTransport(autoUncompress: false));
+  // 已验证的酷狗端点直接响应。拦截重定向，避免自动跟随到明文地址。
+  return KgHttpTransportAdapter(
+    IoHttpTransport(autoUncompress: false, followRedirects: false),
+  );
 }
 
 LrclibHttpTransport createDefaultLrclibHttpTransport() {

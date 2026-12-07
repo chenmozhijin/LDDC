@@ -22,6 +22,8 @@ extension LyricsUiAppLocalizationsMapper on AppLocalizations {
     return switch (key) {
       LyricsUiTextKey.formatLabel => searchFormatLabel,
       LyricsUiTextKey.offsetLabel => commonOffset,
+      LyricsUiTextKey.offsetDecreaseTooltip => lyricsOffsetDecreaseTooltip,
+      LyricsUiTextKey.offsetIncreaseTooltip => lyricsOffsetIncreaseTooltip,
       LyricsUiTextKey.languageTypeSummary => commonLyricsLanguageTypeSummary(
         arguments.language,
         arguments.type,

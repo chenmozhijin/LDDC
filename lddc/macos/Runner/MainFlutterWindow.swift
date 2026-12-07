@@ -66,6 +66,7 @@ enum DesktopWindowGeometry {
 
 class MainFlutterWindow: NSWindow {
   private var desktopDragDropChannel: FlutterMethodChannel?
+  private var defaultSaveRootChannel: FlutterMethodChannel?
 
   override func awakeFromNib() {
     DesktopWindowGeometry.applyInitialBounds(to: self)
@@ -77,6 +78,51 @@ class MainFlutterWindow: NSWindow {
       name: "lddc/desktop_drag_drop",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
+    defaultSaveRootChannel = FlutterMethodChannel(
+      name: "lddc/macos_default_save_root",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    defaultSaveRootChannel?.setMethodCallHandler { call, result in
+      switch call.method {
+      case "prepareDefaultSaveDirectory":
+        let arguments = call.arguments as? [String: Any]
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if let initialPath = arguments?["initialDirectory"] as? String,
+          !initialPath.isEmpty {
+          panel.directoryURL = URL(fileURLWithPath: initialPath, isDirectory: true)
+        }
+        guard panel.runModal() == .OK, let selectedURL = panel.url else {
+          result(nil)
+          return
+        }
+        do {
+          let path = try MacOSDefaultSaveRootAccess.shared.prepare(url: selectedURL)
+          result(["path": path])
+        } catch {
+          result(
+            FlutterError(
+              code: "security_scope_failed",
+              message: "无法为所选保存目录建立持久授权",
+              details: nil
+            )
+          )
+        }
+      case "activateDefaultSaveDirectory":
+        let path = (call.arguments as? [String: Any])?["path"] as? String ?? ""
+        result(MacOSDefaultSaveRootAccess.shared.activate(path: path))
+      case "restoreDefaultSaveDirectory":
+        let path = (call.arguments as? [String: Any])?["path"] as? String ?? ""
+        result(MacOSDefaultSaveRootAccess.shared.restore(path: path))
+      case "cancelPreparedDefaultSaveDirectory":
+        MacOSDefaultSaveRootAccess.shared.cancelPreparedAccess()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     registerForDraggedTypes([.fileURL])
 
     RegisterGeneratedPlugins(registry: flutterViewController)

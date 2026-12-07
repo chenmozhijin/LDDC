@@ -460,8 +460,7 @@ void main() {
           runAutoFetch: (AutoFetchRequest request) async =>
               throw UnimplementedError(),
           resolveAutoSaveDirectory: () async => Directory.systemTemp,
-          fileSavePersistenceFactory: (String folder) {
-            persistence.folder = folder;
+          fileSavePersistenceFactory: () {
             return persistence;
           },
         ),
@@ -496,6 +495,89 @@ void main() {
       expect(repository.savedLyricsPath, endsWith(r'Artist - Song｜QM(1).json'));
       expect(jsonDecode(persistence.savedText!)['info']['source'], 'QM');
       expect(floatingHost.snapshots.last.snapshot.session.songTitle, 'Song');
+    });
+
+    test('保存失败只发布匹配版本的终态提示且不执行成功写回', () async {
+      final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository()
+        ..setSongError = const FileSystemException('database unavailable');
+      final _FakeLyricsSavePersistence persistence =
+          _FakeLyricsSavePersistence()
+            ..saveError = const FileSystemException('disk full');
+      final _FakeWindowBackend backend = _FakeWindowBackend(
+        selectorHost: _FakeSelectorHost(),
+        panelHost: _FakePanelHost(),
+        floatingHost: _FakeFloatingHost(),
+      );
+      final DesktopServiceCoordinator coordinator = DesktopServiceCoordinator(
+        reducer: DesktopSessionReducer(),
+        sceneStore: DesktopInMemorySceneStore(),
+        floatingEffectExecutor: DesktopFloatingEffectExecutor(
+          windowBackend: backend,
+        ),
+        panelEffectExecutor: DesktopPanelEffectExecutor(windowBackend: backend),
+        selectorEffectExecutor: DesktopSelectorEffectExecutor(
+          windowBackend: backend,
+        ),
+        pendingEffectExecutor: DesktopPendingEffectExecutor(
+          libraryLinkRepository: repository,
+          loadLinkedLyrics: (_) async => _lyrics(source: Source.local),
+          runAutoFetch: (_) async => throw StateError('本测试不触发搜索'),
+          resolveAutoSaveDirectory: () async => Directory.systemTemp,
+          fileSavePersistenceFactory: () => persistence,
+        ),
+      );
+      addTearDown(coordinator.dispose);
+      final List<DesktopServiceNotice> notices = <DesktopServiceNotice>[];
+      final StreamSubscription<DesktopServiceNotice> subscription = coordinator
+          .notices
+          .listen(notices.add);
+      addTearDown(subscription.cancel);
+      coordinator.upsertSession(_session(instanceId: 44));
+      coordinator.bindPendingEffects();
+
+      await coordinator.handleSelectorIntent(
+        DesktopSelectorLyricsSelectedIntent(
+          instanceId: 44,
+          lyrics: _lyrics(source: Source.local),
+          path: r'D:\lyrics\manual.lrc',
+          langs: const <String>['orig'],
+        ),
+      );
+      await waitForCondition(() => notices.isNotEmpty);
+      final DesktopPersistenceFailedNotice linkFailure =
+          notices.single as DesktopPersistenceFailedNotice;
+      expect(linkFailure.instanceId, 44);
+      expect(
+        linkFailure.kind,
+        DesktopPersistenceFailureKind.libraryLinkWriteback,
+      );
+      expect(
+        coordinator.sessionFor(44)?.lyricsRuntime.lyricsPath,
+        r'D:\lyrics\manual.lrc',
+      );
+
+      await coordinator.handleSelectorIntent(
+        DesktopSelectorLyricsSelectedIntent(
+          instanceId: 44,
+          lyrics: _lyrics(source: Source.qm),
+          langs: const <String>['orig', 'ts'],
+        ),
+      );
+      await waitForCondition(() => notices.length == 2);
+
+      expect(
+        notices.whereType<DesktopPersistenceFailedNotice>().map(
+          (DesktopPersistenceFailedNotice notice) => notice.kind,
+        ),
+        <DesktopPersistenceFailureKind>[
+          DesktopPersistenceFailureKind.libraryLinkWriteback,
+          DesktopPersistenceFailureKind.remoteLyricsSave,
+        ],
+      );
+      expect(persistence.saveCalls, 1);
+      expect(repository.setSongCalls, 1);
+      expect(repository.savedSong, isNull);
+      expect(coordinator.sessionFor(44)?.lyricsRuntime.lyricsPath, isNull);
     });
 
     test('bindPendingEffects 会查询关联库并读取本地歌词', () async {
@@ -604,8 +686,7 @@ void main() {
             score: 90,
           ),
           resolveAutoSaveDirectory: () async => Directory.systemTemp,
-          fileSavePersistenceFactory: (String folder) {
-            persistence.folder = folder;
+          fileSavePersistenceFactory: () {
             return persistence;
           },
         ),
@@ -642,6 +723,83 @@ void main() {
       expect(session?.lyricsRuntime.lyricsPath, endsWith('.json'));
       expect(jsonDecode(persistence.savedText!)['info']['source'], 'QM');
       expect(floatingHost.showCalls, contains(8));
+    });
+
+    test('关联库查询抛错仍会进入自动获取主线', () async {
+      final _FakeSelectorHost selectorHost = _FakeSelectorHost();
+      final _FakePanelHost panelHost = _FakePanelHost();
+      final _FakeFloatingHost floatingHost = _FakeFloatingHost();
+      final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository()
+        ..queryError = const FileSystemException('database unavailable');
+      final _FakeLyricsSavePersistence persistence =
+          _FakeLyricsSavePersistence();
+      final _FakeWindowBackend backend = _FakeWindowBackend(
+        selectorHost: selectorHost,
+        panelHost: panelHost,
+        floatingHost: floatingHost,
+      );
+      final DesktopSessionReducer reducer = DesktopSessionReducer();
+      final List<AutoFetchRequest> requests = <AutoFetchRequest>[];
+      final DesktopServiceCoordinator coordinator = DesktopServiceCoordinator(
+        reducer: reducer,
+        sceneStore: DesktopInMemorySceneStore(),
+        floatingEffectExecutor: DesktopFloatingEffectExecutor(
+          windowBackend: backend,
+        ),
+        panelEffectExecutor: DesktopPanelEffectExecutor(windowBackend: backend),
+        selectorEffectExecutor: DesktopSelectorEffectExecutor(
+          windowBackend: backend,
+        ),
+        pendingEffectExecutor: DesktopPendingEffectExecutor(
+          libraryLinkRepository: repository,
+          loadLinkedLyrics: (String path) async =>
+              throw StateError('查询失败后不应读取关联歌词'),
+          runAutoFetch: (AutoFetchRequest request) async {
+            requests.add(request);
+            return AutoFetchResult(
+              lyrics: _lyrics(source: Source.qm),
+              matchedSongInfo: request.info,
+              score: 90,
+            );
+          },
+          resolveAutoSaveDirectory: () async => Directory.systemTemp,
+          fileSavePersistenceFactory: () => persistence,
+        ),
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.bindPendingEffects();
+
+      final Completer<void> saved = Completer<void>();
+      repository.onSetSong = () {
+        if (!saved.isCompleted) saved.complete();
+      };
+      final DesktopSessionReducer reducerForInput = DesktopSessionReducer();
+      final DesktopReducerResult changedSong = reducerForInput.handleChangMusic(
+        DesktopSessionState.initial(),
+        const DesktopChangMusicMessage(
+          instanceId: 41,
+          title: 'Song',
+          artist: 'Artist',
+          album: 'Album',
+          durationMs: 180000,
+          path: r'D:\music\song.flac',
+          track: '1',
+        ),
+      );
+      await coordinator.applyReducerResult(instanceId: 41, result: changedSong);
+      await saved.future;
+
+      expect(requests, hasLength(1));
+      expect(requests.single.info.title, 'Song');
+      expect(
+        coordinator.sessionFor(41)?.lyricsRuntime.lyrics?.source,
+        Source.qm,
+      );
+      expect(
+        coordinator.sessionFor(41)?.lyricsRuntime.lyricsPath,
+        endsWith('.json'),
+      );
+      expect(floatingHost.showCalls, contains(41));
     });
 
     test('bindConfigWatch 热更新样式但不反推活动窗口位置', () async {
@@ -1726,6 +1884,107 @@ void main() {
       destroyGate.complete();
       await Future.wait(<Future<void>>[firstDispose, secondDispose]);
     });
+
+    test('removeSession 关闭中的 Panel 不接受迟到的新注册', () async {
+      final _FakePanelHost panelHost = _FakePanelHost();
+      final _FakeWindowBackend backend = _FakeWindowBackend(
+        selectorHost: _FakeSelectorHost(),
+        panelHost: panelHost,
+        floatingHost: _FakeFloatingHost(),
+      );
+      final DesktopServiceCoordinator coordinator = DesktopServiceCoordinator(
+        reducer: DesktopSessionReducer(),
+        sceneStore: DesktopInMemorySceneStore(),
+        floatingEffectExecutor: DesktopFloatingEffectExecutor(
+          windowBackend: backend,
+        ),
+        panelEffectExecutor: DesktopPanelEffectExecutor(windowBackend: backend),
+        selectorEffectExecutor: DesktopSelectorEffectExecutor(
+          windowBackend: backend,
+        ),
+      );
+      addTearDown(coordinator.dispose);
+      final DesktopPanelHostBridgeController bridge =
+          DesktopPanelHostBridgeController(
+            panelHost: panelHost,
+            coordinator: coordinator,
+          );
+      addTearDown(bridge.dispose);
+      coordinator.attachPanelLifecycleDisposer(bridge);
+      coordinator.upsertSession(_session(instanceId: 45));
+      await bridge.createPanel(instanceId: 45, panelId: 1, hostWindowId: 9001);
+
+      final Completer<void> destroyGate = Completer<void>();
+      panelHost.destroyCompleter = destroyGate;
+      final Future<void> removing = coordinator.removeSession(45);
+      await waitForCondition(() => panelHost.destroyCalls.isNotEmpty);
+
+      await bridge.createPanel(instanceId: 45, panelId: 2, hostWindowId: 9002);
+      expect(panelHost.createCalls.map((call) => call.panelId), <int>[1]);
+      expect(coordinator.sessionFor(45)?.panels.keys, <int>[]);
+
+      destroyGate.complete();
+      await removing;
+
+      expect(coordinator.sessionFor(45), isNull);
+      expect(panelHost.destroyCalls, <({int instanceId, int panelId})>[
+        (instanceId: 45, panelId: 1),
+      ]);
+    });
+
+    test('PanelHostBridge dispose 保留失败 binding 并只重试失败项', () async {
+      final _FakePanelHost panelHost = _FakePanelHost()
+        ..destroyFailurePanelIds.add(2);
+      final _FakeWindowBackend backend = _FakeWindowBackend(
+        selectorHost: _FakeSelectorHost(),
+        panelHost: panelHost,
+        floatingHost: _FakeFloatingHost(),
+      );
+      final DesktopServiceCoordinator coordinator = DesktopServiceCoordinator(
+        reducer: DesktopSessionReducer(),
+        sceneStore: DesktopInMemorySceneStore(),
+        floatingEffectExecutor: DesktopFloatingEffectExecutor(
+          windowBackend: backend,
+        ),
+        panelEffectExecutor: DesktopPanelEffectExecutor(windowBackend: backend),
+        selectorEffectExecutor: DesktopSelectorEffectExecutor(
+          windowBackend: backend,
+        ),
+      );
+      addTearDown(coordinator.dispose);
+      final DesktopPanelHostBridgeController bridge =
+          DesktopPanelHostBridgeController(
+            panelHost: panelHost,
+            coordinator: coordinator,
+          );
+      addTearDown(bridge.dispose);
+      coordinator.upsertSession(_session(instanceId: 40));
+
+      for (final int panelId in <int>[1, 2, 3]) {
+        await bridge.createPanel(
+          instanceId: 40,
+          panelId: panelId,
+          hostWindowId: 9040,
+        );
+      }
+
+      await expectLater(bridge.dispose(), throwsA(isA<StateError>()));
+      expect(panelHost.destroyCalls.map((call) => call.panelId), <int>[
+        1,
+        2,
+        3,
+      ]);
+
+      panelHost.destroyFailurePanelIds.clear();
+      await bridge.dispose();
+
+      expect(panelHost.destroyCalls.map((call) => call.panelId), <int>[
+        1,
+        2,
+        3,
+        2,
+      ]);
+    });
   });
 }
 
@@ -1926,6 +2185,7 @@ class _FakePanelHost implements DesktopPanelWindowHostPort {
   Completer<void>? createCompleter;
   Completer<void>? surfaceCompleter;
   Completer<void>? destroyCompleter;
+  final Set<int> destroyFailurePanelIds = <int>{};
   int surfaceUnavailableFailuresRemaining = 0;
   int surfaceFailuresRemaining = 0;
   final List<
@@ -2009,6 +2269,9 @@ class _FakePanelHost implements DesktopPanelWindowHostPort {
     required int panelId,
   }) async {
     destroyCalls.add((instanceId: instanceId, panelId: panelId));
+    if (destroyFailurePanelIds.remove(panelId)) {
+      throw StateError('panel $panelId destroy failed');
+    }
     await destroyCompleter?.future;
   }
 
@@ -2042,23 +2305,34 @@ class _FakePanelHost implements DesktopPanelWindowHostPort {
 }
 
 class _FakeLyricsSavePersistence extends LyricsSavePersistencePort {
-  LyricsSaveRequest? request;
+  FileSaveTarget? request;
   String? savedText;
-  String folder = '';
+  Exception? saveError;
+  int saveCalls = 0;
 
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    this.request = request;
+    saveCalls += 1;
+    if (saveError case final Exception error) {
+      throw error;
+    }
+    request = target;
     savedText = utf8.decode(bytes);
-    return '$folder\\${request.resolvedFileNameFormat}';
+    return LyricsSaveOutcome(
+      path: target.displayPath,
+      displayPath: target.displayPath,
+    );
   }
 }
 
 class _FakeLibraryLinkRepository implements LibraryLinkRepository {
+  Exception? queryError;
+  Exception? setSongError;
   LibraryLinkItem? queryResult;
+  int setSongCalls = 0;
   SongInfo? savedSong;
   String? savedLyricsPath;
   Map<String, Object?>? savedConfigSnapshot;
@@ -2093,7 +2367,10 @@ class _FakeLibraryLinkRepository implements LibraryLinkRepository {
   Future<void> initialize() async {}
 
   @override
-  Future<LibraryLinkItem?> query(SongInfo song) async => queryResult;
+  Future<LibraryLinkItem?> query(SongInfo song) async {
+    if (queryError != null) throw queryError!;
+    return queryResult;
+  }
 
   @override
   Future<LibraryLinkItem> setSong({
@@ -2101,6 +2378,10 @@ class _FakeLibraryLinkRepository implements LibraryLinkRepository {
     String? lyricsPath,
     Map<String, Object?> configSnapshot = const <String, Object?>{},
   }) async {
+    setSongCalls += 1;
+    if (setSongError case final Exception error) {
+      throw error;
+    }
     savedSong = song;
     savedLyricsPath = lyricsPath;
     savedConfigSnapshot = configSnapshot;

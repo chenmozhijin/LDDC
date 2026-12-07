@@ -1,5 +1,13 @@
 import 'cache_types.dart';
 
+/// 此次写入无法容纳。显式存储调用可处理该结果，业务 loader 仍可返回。
+final class CacheCapacityExceeded implements Exception {
+  const CacheCapacityExceeded();
+
+  @override
+  String toString() => '缓存条目超过可用配额';
+}
+
 /// 持久缓存存储端口，负责命名空间数据读写与统计。
 abstract class CacheStore {
   Future<void> initialize();

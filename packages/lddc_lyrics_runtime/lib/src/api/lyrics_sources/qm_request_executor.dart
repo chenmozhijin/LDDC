@@ -4,11 +4,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:brotli/brotli.dart' as brotli;
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import '../../logging/runtime_logger.dart';
 import '../json_api_reader.dart';
+import 'http_content_decoder.dart';
 import 'lyrics_http_transport_stub.dart'
     if (dart.library.io) 'lyrics_http_transport_io.dart'
     if (dart.library.html) 'lyrics_http_transport_web.dart'
@@ -133,8 +133,7 @@ final class QmApiClientImpl implements QmApiClient {
            signRandomSourceFactory ?? DefaultQmParamRandomSource.new,
        _teaRandomSourceFactory =
            teaRandomSourceFactory ?? DefaultQmParamRandomSource.new,
-       _businessResponseDecoder =
-           businessResponseDecoder ?? _decodeBrotliResponse,
+       _businessResponseDecoder = businessResponseDecoder ?? decodeBrotliBody,
        _logger = logger.child('qm');
 
   final QmDeviceIdentityRepository _identityRepository;
@@ -677,10 +676,6 @@ final class QmApiClientImpl implements QmApiClient {
     }
     return null;
   }
-}
-
-Uint8List _decodeBrotliResponse(Uint8List body) {
-  return Uint8List.fromList(brotli.brotliDecode(body));
 }
 
 final class _QimeiRegisterRuntime {

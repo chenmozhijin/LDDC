@@ -373,6 +373,96 @@ void main() {
       );
     });
 
+    test('桌面歌词按 YRC 行首选用整轨译文并回退', () {
+      final DesktopSessionState state = _buildSongState(reducer);
+      final Lyrics lyrics = Lyrics(
+        songInfo: const SongInfo(source: Source.ne),
+        source: Source.ne,
+        data: <String, LyricsData>{
+          'orig': <LyricsLine>[
+            LyricsLine(
+              startMs: 1000,
+              endMs: 1500,
+              words: const <LyricsWord>[
+                LyricsWord(startMs: 1030, endMs: 1500, text: '原文'),
+              ],
+            ),
+            LyricsLine(
+              startMs: 2000,
+              endMs: 2500,
+              words: const <LyricsWord>[
+                LyricsWord(startMs: 2000, endMs: 2500, text: '第二行'),
+              ],
+            ),
+          ],
+          'ytlrc': <LyricsLine>[
+            // 这两行缺少结束时间或起始时间，补全后会被跳过。
+            LyricsLine(startMs: 800, endMs: null, words: const <LyricsWord>[]),
+            LyricsLine(startMs: null, endMs: null, words: const <LyricsWord>[]),
+            LyricsLine(
+              startMs: 1000,
+              endMs: null,
+              words: const <LyricsWord>[
+                LyricsWord(startMs: 1000, endMs: null, text: '译文'),
+              ],
+            ),
+          ],
+        },
+      );
+      DesktopLyricsRuntimeState applyLyrics(Lyrics value) => reducer
+          .applySelectedLyrics(
+            state,
+            DesktopSelectedLyricsPayload(
+              lyrics: value,
+              langs: const <String>['orig', 'ts'],
+              offsetMs: 250,
+            ),
+          )
+          .state
+          .lyricsRuntime;
+
+      final DesktopLyricsRuntimeState runtime = applyLyrics(lyrics);
+      expect(runtime.multiLyricsData['orig']!.first.startMs, 1280);
+      expect(runtime.lyricsMapping['ts']?[0]?.text, '译文');
+      expect(runtime.lyricsMapping['ts']?[0]?.startMs, 1250);
+      expect(runtime.lyricsMapping.containsKey('ytlrc'), isFalse);
+      expect(runtime.lyrics?.data['ytlrc']!.last.startMs, 1000);
+
+      final LyricsData tlyric = <LyricsLine>[
+        LyricsLine(
+          startMs: 1030,
+          endMs: 1500,
+          words: const <LyricsWord>[
+            LyricsWord(startMs: 1030, endMs: 1500, text: '旧译文'),
+          ],
+        ),
+        LyricsLine(
+          startMs: 2000,
+          endMs: 2500,
+          words: const <LyricsWord>[
+            LyricsWord(startMs: 2000, endMs: 2500, text: '旧第二行'),
+          ],
+        ),
+      ];
+      final Lyrics both = lyrics.copyWith(
+        data: <String, LyricsData>{...lyrics.data, 'ts': tlyric},
+      );
+      final DesktopLyricsRuntimeState preferred = applyLyrics(both);
+      expect(preferred.multiLyricsData['ts']!.single.text, '译文');
+      expect(preferred.lyricsMapping['ts']!.keys, <int>[0]);
+
+      final DesktopLyricsRuntimeState fallback = applyLyrics(
+        both.copyWith(
+          data: <String, LyricsData>{
+            ...both.data,
+            'ytlrc': <LyricsLine>[tlyric.first],
+          },
+        ),
+      );
+      expect(fallback.lyricsMapping['ts']?[0]?.text, '旧译文');
+      expect(fallback.lyricsMapping['ts']?[1]?.text, '旧第二行');
+    });
+
     test('select_lyrics 远端歌词会清任务、建映射并触发 JSON 保存', () {
       final DesktopSessionState state = _buildSongState(reducer);
       final DesktopSelectedLyricsPayload payload = DesktopSelectedLyricsPayload(
@@ -814,6 +904,101 @@ void main() {
       );
     });
 
+    test('应用语言和主题只在变化时递增并进入现有 Panel 快照', () {
+      final AppConfig initialConfig = ConfigDefaults.current;
+      final DesktopSessionReducer appConfigReducer = DesktopSessionReducer(
+        config: DesktopSessionReducerConfig.fromAppConfig(initialConfig),
+      );
+      final DesktopSessionState state = _buildSongState(appConfigReducer)
+          .copyWith(
+            panels: const <int, DesktopPanelState>{
+              1: DesktopPanelState(panelId: 1, visible: true),
+            },
+          );
+      final AppConfig changedConfig = initialConfig.copyWith(
+        app: const AppUiConfig(
+          language: AppLanguage.zhHant,
+          colorScheme: AppColorScheme.dark,
+          logLevel: AppLogLevel.info,
+          autoCheckUpdate: true,
+        ),
+      );
+
+      final DesktopSessionReducerConfigDiff changedDiff = appConfigReducer
+          .reconfigureFromAppConfig(changedConfig);
+      final DesktopReducerResult changedResult = appConfigReducer
+          .applyConfigDiff(state, changedDiff);
+      final DesktopSyncPanelsEffect firstSync =
+          changedResult.effects.single as DesktopSyncPanelsEffect;
+
+      expect(firstSync.snapshot.session.appConfiguration.localeTag, 'zh-Hant');
+      expect(firstSync.snapshot.session.appConfiguration.themeMode, 'dark');
+      expect(firstSync.snapshot.session.appConfiguration.revision, 1);
+      expect(
+        appConfigReducer.reconfigureFromAppConfig(changedConfig).hasAnyChange,
+        isFalse,
+      );
+
+      final AppConfig resetConfig = initialConfig.copyWith(
+        app: const AppUiConfig(
+          language: AppLanguage.auto,
+          colorScheme: AppColorScheme.light,
+          logLevel: AppLogLevel.info,
+          autoCheckUpdate: true,
+        ),
+      );
+      final DesktopSessionReducerConfigDiff resetDiff = appConfigReducer
+          .reconfigureFromAppConfig(resetConfig);
+      final DesktopReducerResult resetResult = appConfigReducer.applyConfigDiff(
+        changedResult.state,
+        resetDiff,
+      );
+      final DesktopSyncPanelsEffect resetSync =
+          resetResult.effects.single as DesktopSyncPanelsEffect;
+
+      expect(resetSync.snapshot.session.appConfiguration.localeTag, isNull);
+      expect(resetSync.snapshot.session.appConfiguration.themeMode, 'light');
+      expect(resetSync.snapshot.session.appConfiguration.revision, 2);
+    });
+
+    test('切换应用语言会更新 reducer 生成的静态提示并保留用户文本', () {
+      final AppConfig chineseConfig = _appConfigWithLanguage(
+        AppLanguage.zhHans,
+      );
+      final DesktopSessionReducer localizedReducer = DesktopSessionReducer(
+        config: DesktopSessionReducerConfig.fromAppConfig(chineseConfig),
+      );
+      final DesktopSessionState songState = _buildSongState(localizedReducer);
+      final DesktopSessionState fetchingState = localizedReducer
+          .applyLibraryLinkResult(songState, libraryLink: null)
+          .state;
+      expect(fetchingState.lyricsRuntime.staticDisplayLines, const <String>[
+        '正在自动获取歌词...',
+      ]);
+
+      final DesktopSessionReducerConfigDiff languageDiff = localizedReducer
+          .reconfigureFromAppConfig(_appConfigWithLanguage(AppLanguage.en));
+      final DesktopSessionState englishState = localizedReducer
+          .applyConfigDiff(fetchingState, languageDiff)
+          .state;
+      expect(englishState.lyricsRuntime.staticDisplayLines, const <String>[
+        'Fetching lyrics automatically...',
+      ]);
+
+      final DesktopSessionState userTextState = localizedReducer.setDisplayText(
+        englishState,
+        const <String>['User status'],
+      ).state;
+      final DesktopSessionReducerConfigDiff resetDiff = localizedReducer
+          .reconfigureFromAppConfig(chineseConfig);
+      final DesktopSessionState preservedState = localizedReducer
+          .applyConfigDiff(userTextState, resetDiff)
+          .state;
+      expect(preservedState.lyricsRuntime.staticDisplayLines, const <String>[
+        'User status',
+      ]);
+    });
+
     test('panelFontSize 热更新只更新面板快照并保留浮窗字号', () {
       final DesktopSessionState baseState = reducer
           .applySelectedLyrics(
@@ -874,6 +1059,18 @@ void main() {
       );
     });
   });
+}
+
+AppConfig _appConfigWithLanguage(AppLanguage language) {
+  final AppConfig defaults = ConfigDefaults.current;
+  return defaults.copyWith(
+    app: AppUiConfig(
+      language: language,
+      colorScheme: defaults.app.colorScheme,
+      logLevel: defaults.app.logLevel,
+      autoCheckUpdate: defaults.app.autoCheckUpdate,
+    ),
+  );
 }
 
 DesktopSessionState _buildSongState(DesktopSessionReducer reducer) {

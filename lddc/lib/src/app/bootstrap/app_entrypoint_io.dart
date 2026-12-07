@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../panel_embedded_main.dart' as panel_embedded_main;
 import '../../platform/desktop/service_host/desktop_service_bootstrap.dart';

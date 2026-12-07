@@ -66,6 +66,44 @@ void main() {
       expect(decoded.sourceRequestSettledCount, 6);
     });
 
+    test('浮窗和 Panel 内容快照都会传递应用级 locale 与主题 revision', () {
+      const DesktopWindowAppConfiguration appConfiguration =
+          DesktopWindowAppConfiguration(
+            revision: 4,
+            localeTag: 'zh-Hant',
+            themeMode: 'dark',
+          );
+      final DesktopFloatingContentPayload floating =
+          DesktopWindowPayloadCodec.decodeFloatingContentPayload(
+            DesktopWindowPayloadCodec.encodeFloatingContentPayload(
+              DesktopFloatingContentPayload(
+                contentRevision: 7,
+                session: DesktopFloatingSessionSnapshot(
+                  appConfiguration: appConfiguration,
+                ),
+                sceneRef: null,
+                sceneBytes: null,
+              ),
+            ),
+          );
+      final DesktopPanelContentPayload panel =
+          DesktopWindowPayloadCodec.decodePanelContentPayload(
+            DesktopWindowPayloadCodec.encodePanelContentPayload(
+              DesktopPanelContentPayload(
+                contentRevision: 9,
+                session: DesktopPanelSessionSnapshot(
+                  appConfiguration: appConfiguration,
+                ),
+                sceneRef: null,
+                sceneBytes: null,
+              ),
+            ),
+          );
+
+      expect(floating.session.appConfiguration, appConfiguration);
+      expect(panel.session.appConfiguration, appConfiguration);
+    });
+
     test('Panel 原子内容 round-trip 只读取 ByteData 视图范围', () {
       final Uint8List raw = Uint8List.fromList(<int>[1, 2, 3, 4, 5, 6]);
       final ByteData view = ByteData.sublistView(raw, 2, 5);

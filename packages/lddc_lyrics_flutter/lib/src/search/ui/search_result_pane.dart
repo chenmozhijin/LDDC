@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
 import '../../state/async_view_state.dart';
@@ -206,7 +206,9 @@ class _SearchResultPaneState extends State<SearchResultPane> {
       final String message = switch (tableState) {
         AsyncEmpty<List<SourceAware>> value =>
           _searchTableStatusText(widget.strings, value.message) ??
-              value.message ??
+              (value.message?.trim().isNotEmpty == true
+                  ? value.message
+                  : null) ??
               widget.strings.text(SearchUiTextKey.empty),
         _ => widget.strings.text(SearchUiTextKey.empty),
       };
@@ -753,6 +755,9 @@ String? _searchTableStatusText(SearchUiStrings strings, String? message) {
     ),
     SearchTableStatusMessageCode.noResults => strings.text(
       SearchUiTextKey.tableStatusNoResults,
+    ),
+    SearchTableStatusMessageCode.searchStopped => strings.text(
+      SearchUiTextKey.tableStatusSearchStopped,
     ),
     SearchTableStatusMessageCode.emptyList => strings.text(
       SearchUiTextKey.tableStatusEmptyList,

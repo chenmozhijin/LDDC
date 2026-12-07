@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'dart:io';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
@@ -12,7 +13,6 @@ import '../../app/shell/app_shell_route.dart';
 import '../../core/logging/logging.dart';
 import '../../core/resource/async_disposal_tracker.dart';
 import '../../core/storage/app_storage_paths_port.dart';
-import '../../infra/storage/file_lyrics_save_persistence.dart';
 import '../../platform/desktop/service_host/desktop_service_bootstrap.dart';
 import '../../platform/desktop/service_host/desktop_service_launch_arguments.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
@@ -341,8 +341,8 @@ DesktopWindowAppDependencies _buildDesktopWindowAppDependencies(Ref ref) {
         '${dataDirectory.path}${Platform.pathSeparator}auto_save',
       );
     },
-    fileSavePersistenceFactory: (String folder) {
-      return FileLyricsSavePersistence(folder: folder);
+    fileSavePersistenceFactory: () {
+      return const FileLyricsSavePersistence();
     },
     openAssociationManager: () async {
       ref.read(appShellRouteListenableProvider).value =

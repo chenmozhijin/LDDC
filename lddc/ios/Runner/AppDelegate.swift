@@ -173,6 +173,18 @@ final class IOSOpenedAudioFileRegistry {
   }
 }
 
+/// iOS 文件通道的整数参数校验；必须在转换与查注册表前拒绝越界/负值。
+enum IOSFileDescriptorArguments {
+  static func valid(_ value: Any?) -> Int32? {
+    guard let integer = value as? Int,
+      let fileDescriptor = Int32(exactly: integer), fileDescriptor >= 0
+    else {
+      return nil
+    }
+    return fileDescriptor
+  }
+}
+
 enum IOSSearchFileArguments {
   static func sanitizedFileName(_ value: String) -> String {
     return value.replacingOccurrences(of: "/", with: "_")
@@ -439,7 +451,7 @@ private final class IOSSearchAudioTagPlugin: NSObject,
 
   private func handleCloseFd(call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let arguments = call.arguments as? [String: Any],
-      let fdValue = arguments["fd"] as? Int
+      let fileDescriptor = IOSFileDescriptorArguments.valid(arguments["fd"])
     else {
       result(
         FlutterError(
@@ -451,7 +463,6 @@ private final class IOSSearchAudioTagPlugin: NSObject,
       return
     }
 
-    let fileDescriptor = Int32(fdValue)
     // 注册表只关闭自己登记的 fd；未知或重复 fd 不会触发 Darwin.close。
     openedFiles.close(fileDescriptor: fileDescriptor)
     result(nil)

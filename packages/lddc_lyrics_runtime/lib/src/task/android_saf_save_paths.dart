@@ -1,14 +1,14 @@
-import 'local_match_usecase.dart';
+import 'lyrics_save_modes.dart';
 
 /// Android SAF 歌词保存目标：写到哪棵树 + 树内哪一级目录。
 ///
 /// 三种保存模式的差异全部收敛为这两个字段，因此用纯函数表达，便于单测穷举组合。
 class AndroidSafSaveTarget {
-  const AndroidSafSaveTarget({
+  AndroidSafSaveTarget({
     required this.treeUri,
-    required this.directorySegments,
+    required List<String> directorySegments,
     required this.treeLabel,
-  });
+  }) : directorySegments = List<String>.unmodifiable(directorySegments);
 
   /// 目标授权树 URI。
   final String treeUri;
@@ -61,38 +61,44 @@ typedef AndroidSafSaveTargetResult = ({
 /// 裸树 URI 取第 2 段（树根文档 id）。`Uri.pathSegments` 已解码，
 /// 所以含 `/` 的文档 id（如 `primary:Music/Album/a.mp3`）仍是完整一段。
 String? safDocumentIdOf(String? uri) {
-  final String text = uri?.trim() ?? '';
-  if (text.isEmpty) {
-    return null;
-  }
-  final List<String> segments = Uri.parse(text).pathSegments;
-  if (segments.length >= 4 &&
-      segments[0] == 'tree' &&
-      segments[2] == 'document') {
-    return segments[3].isEmpty ? null : segments[3];
-  }
-  if (segments.length >= 2 && segments[0] == 'tree') {
-    return segments[1].isEmpty ? null : segments[1];
-  }
-  return null;
+  final parsed = _safUriOf(uri);
+  return parsed == null ? null : _documentId(parsed);
 }
+
+/// 验证枚举返回的文档使用同一授权树。层级由枚举获取，无需比较 provider 的文档 ID 前缀。
+bool isSafDocumentInTreeScope({
+  required String documentUri,
+  required String treeUri,
+}) {
+  final Uri? document = _safUriOf(documentUri);
+  final Uri? tree = _safUriOf(treeUri);
+  return document != null &&
+      tree != null &&
+      document.pathSegments.length == 4 &&
+      document.authority == tree.authority &&
+      document.pathSegments[1] == tree.pathSegments[1] &&
+      _documentId(document) != _documentId(tree);
+}
+
+bool isSafDirectorySegment(String segment) => _safeSegment(segment);
 
 /// 由授权树 URI + 树内文档 id 构造文档 URI。
 ///
 /// 用于把"树内相对目录"换算成可枚举的目录 URI（存在性查询用），避免为此新增一次
 /// 原生往返。编码方式与平台 `buildDocumentUriUsingTree` 一致（每段独立转义）。
 String? safDocumentUri({required String treeUri, required String documentId}) {
-  final Uri tree = Uri.tryParse(treeUri) ?? Uri();
-  final String? treeDocumentId = safDocumentIdOf(treeUri);
-  if (tree.scheme != 'content' ||
-      tree.host.isEmpty ||
-      treeDocumentId == null ||
-      documentId.trim().isEmpty) {
+  final Uri? tree = _safUriOf(treeUri);
+  if (tree == null || documentId.trim().isEmpty) {
     return null;
   }
+  // 选择的目录可能是树内 document；授权身份始终来自 tree 段，不能把子目录
+  // document id 偷换成一棵未授权的新树。此处对齐 buildDocumentUriUsingTree。
+  final String treeDocumentId = tree.pathSegments[1];
   return Uri(
     scheme: tree.scheme,
     host: tree.host,
+    userInfo: tree.userInfo,
+    port: tree.hasPort ? tree.port : null,
     pathSegments: <String>['tree', treeDocumentId, 'document', documentId],
   ).toString();
 }
@@ -102,10 +108,12 @@ String? safDirectoryUri({
   required String treeUri,
   required List<String> directorySegments,
 }) {
-  final String? treeDocumentId = safDocumentIdOf(treeUri);
-  if (treeDocumentId == null) {
+  final Uri? tree = _safUriOf(treeUri);
+  if (tree == null ||
+      directorySegments.any((segment) => !_safeSegment(segment))) {
     return null;
   }
+  final String treeDocumentId = _documentId(tree);
   if (directorySegments.isEmpty) {
     return treeUri;
   }
@@ -124,14 +132,22 @@ AndroidSafSaveTargetResult resolveAndroidSafSaveTarget({
   required LocalMatchSaveMode saveMode,
   required String? songPath,
   required String songTreeUri,
+  required String? songRelativePath,
   required String? saveTreeUri,
   String? songTreeLabel,
   String? saveTreeLabel,
 }) {
-  final List<String>? songSegments = safSourceRelativeDirectorySegments(
-    documentUri: songPath,
-    treeUri: songTreeUri,
-  );
+  final List<String>? segments = songRelativePath?.split('/');
+  final List<String>? songSegments =
+      songPath != null &&
+          isSafDocumentInTreeScope(
+            documentUri: songPath,
+            treeUri: songTreeUri,
+          ) &&
+          segments != null &&
+          segments.every(isSafDirectorySegment)
+      ? (segments..removeLast())
+      : null;
   switch (saveMode) {
     case LocalMatchSaveMode.song:
       if (songSegments == null) {
@@ -152,7 +168,7 @@ AndroidSafSaveTargetResult resolveAndroidSafSaveTarget({
         failure: null,
       );
     case LocalMatchSaveMode.mirror:
-      final String? saveTree = _nonBlank(saveTreeUri);
+      final String? saveTree = _saveTreeOrNull(saveTreeUri);
       if (saveTree == null) {
         return (
           target: null,
@@ -177,11 +193,20 @@ AndroidSafSaveTargetResult resolveAndroidSafSaveTarget({
         failure: null,
       );
     case LocalMatchSaveMode.specify:
-      final String? saveTree = _nonBlank(saveTreeUri);
+      final String? saveTree = _saveTreeOrNull(saveTreeUri);
       if (saveTree == null) {
         return (
           target: null,
           failure: AndroidSafSaveTargetFailure.missingSaveTree,
+        );
+      }
+      if (songSegments == null) {
+        return (
+          target: null,
+          failure: _songTreeFailure(
+            songPath: songPath,
+            songTreeUri: songTreeUri,
+          ),
         );
       }
       return (
@@ -209,44 +234,45 @@ AndroidSafSaveTargetFailure _songTreeFailure({
   return AndroidSafSaveTargetFailure.songOutsideTree;
 }
 
-/// 由"文档 URI + 该文档所属树 URI"反推文档相对树根的目录层级。
-///
-/// 返回 `null` 表示不可推导（URI 不合法、文档不在该树内、或 provider 返回了异常 id）；
-/// 调用方必须据此报错，**不得**静默回退到树根——批量转换的"镜像层级"正是靠它。
-List<String>? safSourceRelativeDirectorySegments({
-  required String? documentUri,
-  required String treeUri,
-}) {
-  final String? documentId = safDocumentIdOf(documentUri);
-  final String? treeId = safDocumentIdOf(treeUri);
-  if (documentId == null || treeId == null) {
-    return null;
-  }
-  if (documentId == treeId) {
-    // 文档 id 与树根相同：只可能出现在异常 provider 返回上，视为不可推导。
-    return null;
-  }
-  final int lastSlash = documentId.lastIndexOf('/');
-  if (lastSlash < 0) {
-    // 文件直接位于树根之下。
-    return const <String>[];
-  }
-  final String documentDirectory = documentId.substring(0, lastSlash);
-  if (documentDirectory == treeId) {
-    return const <String>[];
-  }
-  final String prefix = '$treeId/';
-  if (!documentDirectory.startsWith(prefix)) {
-    return null;
-  }
-  return documentDirectory
-      .substring(prefix.length)
-      .split('/')
-      .where((String segment) => segment.isNotEmpty)
-      .toList(growable: false);
+String? _saveTreeOrNull(String? value) {
+  final String text = value?.trim() ?? '';
+  return _safUriOf(text) == null ? null : text;
 }
 
-String? _nonBlank(String? value) {
-  final String text = value?.trim() ?? '';
-  return text.isEmpty ? null : text;
+/// 所有保存路径入口使用同一 URI 合同；异常输入按不可推导处理，不进入原生写入。
+Uri? _safUriOf(String? value) {
+  try {
+    final Uri? uri = Uri.tryParse(value?.trim() ?? '');
+    if (uri == null || uri.scheme != 'content' || uri.authority.isEmpty) {
+      return null;
+    }
+    final segments = uri.pathSegments;
+    if ((segments.length != 2 && segments.length != 4) ||
+        segments[0] != 'tree' ||
+        segments[1].isEmpty) {
+      return null;
+    }
+    if (segments.length == 4 &&
+        (segments[2] != 'document' || segments[3].isEmpty)) {
+      return null;
+    }
+    return uri;
+  } on FormatException {
+    return null;
+  }
+}
+
+String _documentId(Uri uri) {
+  final segments = uri.pathSegments;
+  return segments.length == 4 ? segments[3] : segments[1];
+}
+
+bool _safeSegment(String segment) {
+  final name = segment.trim();
+  return name.isNotEmpty &&
+      name != '.' &&
+      name != '..' &&
+      !name.contains('/') &&
+      !name.contains(r'\') &&
+      !name.contains('\u0000');
 }

@@ -85,9 +85,10 @@ class OpenAiTranslateProvider extends BaseTranslateProvider
       options.openAi.baseUrl,
       options.openAi.model,
     ];
-    final LyricsData? cachedData = _cache.get<LyricsData>(cacheKey);
-    if (cachedData != null) {
-      return cachedData;
+    final List<String>? cachedTexts = _cache.get<List<String>>(cacheKey);
+    if (cachedTexts != null) {
+      // 只共享译文，每次按当前歌词回填时间；缓存旧 LyricsData 会串用另一份时间轴。
+      return textsToData(cachedTexts, lyrics);
     }
     onOpenAiProgress?.call(
       OpenAiTranslationProgress(
@@ -116,9 +117,12 @@ class OpenAiTranslateProvider extends BaseTranslateProvider
         _stripCodeFence(content),
         expectedLineCount: texts.length,
       );
-      final LyricsData translatedData = textsToData(translatedTexts, lyrics);
-      _cache.set<LyricsData>(cacheKey, translatedData);
-      return translatedData;
+      // 不保存行/词对象，减少保留量，防止调用方修改返回列表污染缓存。
+      _cache.set<List<String>>(
+        cacheKey,
+        List<String>.unmodifiable(translatedTexts),
+      );
+      return textsToData(translatedTexts, lyrics);
     } on LddcTranslateException {
       rethrow;
     } catch (error) {

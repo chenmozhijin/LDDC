@@ -9,6 +9,7 @@ import 'desktop_window_backend.dart';
 import 'desktop_window_codec_common.dart';
 import 'desktop_window_interaction.dart';
 import 'desktop_window_method_names.dart';
+import 'desktop_window_app_configuration.dart';
 
 /// 桌面多窗口负载编解码。
 class DesktopWindowPayloadCodec {
@@ -88,6 +89,7 @@ class DesktopWindowPayloadCodec {
       'songId': snapshot.songId,
       'songTitle': snapshot.songTitle,
       'artistText': snapshot.artistText,
+      'appConfiguration': snapshot.appConfiguration.toJson(),
       ...encodeSessionStyleFields((
         enabledLangs: snapshot.enabledLangs,
         playedColors: snapshot.playedColors,
@@ -118,6 +120,9 @@ class DesktopWindowPayloadCodec {
       songId: map['songId']?.toString(),
       songTitle: map['songTitle']?.toString(),
       artistText: map['artistText']?.toString(),
+      appConfiguration: DesktopWindowAppConfiguration.fromMap(
+        asMap(map['appConfiguration']),
+      ),
       enabledLangs: styleFields.enabledLangs,
       playedColors: styleFields.playedColors,
       unplayedColors: styleFields.unplayedColors,
@@ -192,6 +197,7 @@ class DesktopWindowPayloadCodec {
   ) {
     return <String, Object?>{
       'songId': snapshot.songId,
+      'appConfiguration': snapshot.appConfiguration.toJson(),
       ...encodeSessionStyleFields((
         enabledLangs: snapshot.enabledLangs,
         playedColors: snapshot.playedColors,
@@ -217,6 +223,9 @@ class DesktopWindowPayloadCodec {
     );
     return DesktopPanelSessionSnapshot(
       songId: asString(map['songId']),
+      appConfiguration: DesktopWindowAppConfiguration.fromMap(
+        asMap(map['appConfiguration']),
+      ),
       enabledLangs: styleFields.enabledLangs,
       playedColors: styleFields.playedColors,
       unplayedColors: styleFields.unplayedColors,

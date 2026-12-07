@@ -78,8 +78,10 @@ void main() {
       expect(progressEvents[0].maxValue, 3);
       expect(progressEvents[1].status?.index, 0);
       expect(progressEvents[1].status?.type, BatchConvertStatusType.success);
+      expect(progressEvents[1].status?.error, isNull);
       expect(progressEvents[2].status?.index, 1);
       expect(progressEvents[2].status?.type, BatchConvertStatusType.failure);
+      expect(progressEvents[2].status?.error, same(result.logs[1].error));
       expect(
         progressEvents[3].message.code,
         BatchConvertProgressMessageCode.empty,
@@ -263,7 +265,7 @@ class _ControlledBatchConvertFileIo implements BatchConvertFileIo {
   @override
   Future<void> writeText({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String text,
     required bool allowOverwrite,
   }) async {
@@ -275,5 +277,5 @@ class _ControlledBatchConvertFileIo implements BatchConvertFileIo {
   }
 
   @override
-  Future<bool?> targetExists(BatchConvertTarget target) async => false;
+  Future<bool?> targetExists(FileSaveTarget target) async => false;
 }

@@ -66,12 +66,16 @@ class LyricsApi implements LyricsClient {
 
   /// 获取歌单/专辑歌曲列表。
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     final LyricsCloudSourceProvider provider = _requireCloudProvider(
       songListInfo.source,
     );
     return _cachedCall<APIResultList<SongInfo>>(
       functionIdentifier: 'LDDC.core.api.lyrics.get_songlist',
+      cancellationToken: cancellationToken ?? RequestCancellationToken.current,
       policy: const CachePolicy(
         namespace: 'lyrics_api.get_songlist',
         ttl: _cacheTtl,
@@ -92,7 +96,10 @@ class LyricsApi implements LyricsClient {
 
   /// 获取歌曲歌词列表。
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     final LyricsCloudSourceProvider provider = _requireCloudProvider(
       songInfo.source,
     );
@@ -103,6 +110,7 @@ class LyricsApi implements LyricsClient {
     }
     return _cachedCall<APIResultList<LyricInfo>>(
       functionIdentifier: 'LDDC.core.api.lyrics.get_lyricslist',
+      cancellationToken: cancellationToken ?? RequestCancellationToken.current,
       policy: const CachePolicy(
         namespace: 'lyrics_api.get_lyricslist',
         ttl: _cacheTtl,
@@ -131,45 +139,67 @@ class LyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     final LyricsCloudSourceProvider provider = _requireCloudProvider(
       songInfo.source,
     );
 
     if (autoSelect || !provider.supportsLyricsList) {
-      final Lyrics lyrics = await getLyrics(info: songInfo);
+      final Lyrics lyrics = await getLyrics(
+        info: songInfo,
+        cancellationToken: cancellationToken,
+      );
       return LyricsResolvedResult(lyrics: lyrics);
     }
 
+    final APIResultList<LyricInfo> candidates;
     try {
-      final APIResultList<LyricInfo> candidates = await getLyricslist(songInfo);
-      if (candidates.isNotEmpty) {
-        return LyricsSelectionRequiredResult(candidates: candidates);
-      }
-      final Lyrics lyrics = await getLyrics(info: songInfo);
-      return LyricsResolvedResult(
-        lyrics: lyrics,
-        fallbackReason: LyricsResolveFallbackReason.lyricsListEmpty,
+      candidates = await getLyricslist(
+        songInfo,
+        cancellationToken: cancellationToken,
       );
     } on LddcApiRequestException {
-      final Lyrics lyrics = await getLyrics(info: songInfo);
+      final Lyrics lyrics = await getLyrics(
+        info: songInfo,
+        cancellationToken: cancellationToken,
+      );
       return LyricsResolvedResult(
         lyrics: lyrics,
         fallbackReason: LyricsResolveFallbackReason.lyricsListFailed,
       );
     } on LddcApiNotSupportedException {
-      final Lyrics lyrics = await getLyrics(info: songInfo);
+      final Lyrics lyrics = await getLyrics(
+        info: songInfo,
+        cancellationToken: cancellationToken,
+      );
       return LyricsResolvedResult(
         lyrics: lyrics,
         fallbackReason: LyricsResolveFallbackReason.lyricsListFailed,
       );
     } on LddcLyricsNotFoundException {
-      final Lyrics lyrics = await getLyrics(info: songInfo);
+      final Lyrics lyrics = await getLyrics(
+        info: songInfo,
+        cancellationToken: cancellationToken,
+      );
       return LyricsResolvedResult(
         lyrics: lyrics,
         fallbackReason: LyricsResolveFallbackReason.lyricsListFailed,
       );
     }
+    if (candidates.isNotEmpty) {
+      return LyricsSelectionRequiredResult(candidates: candidates);
+    }
+    // 仅候选列表请求允许回退。列表为空后的直接取词失败要交给调用方，
+    // 否则会被误判为候选列表失败并再发一次取词请求。
+    final Lyrics lyrics = await getLyrics(
+      info: songInfo,
+      cancellationToken: cancellationToken,
+    );
+    return LyricsResolvedResult(
+      lyrics: lyrics,
+      fallbackReason: LyricsResolveFallbackReason.lyricsListEmpty,
+    );
   }
 
   /// 获取歌词内容。
@@ -178,7 +208,14 @@ class LyricsApi implements LyricsClient {
   /// - 本地分支不走缓存
   /// - 云端分支走缓存并回写 `cached` 标记
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
+    cancellationToken ??= RequestCancellationToken.current;
+    cancellationToken?.throwIfCancelled();
     if (info == null && path == null && data == null) {
       throw const LddcApiParamsException('info/path/data 不能同时为空');
     }
@@ -204,6 +241,7 @@ class LyricsApi implements LyricsClient {
     final LyricsCloudSourceProvider provider = _requireCloudProvider(source!);
     return _cachedCall<Lyrics>(
       functionIdentifier: 'LDDC.core.api.lyrics.get_lyrics',
+      cancellationToken: cancellationToken,
       policy: const CachePolicy(
         namespace: 'lyrics_api.get_lyrics',
         ttl: _cacheTtl,
@@ -285,6 +323,7 @@ class LyricsApi implements LyricsClient {
     required T Function(Map<String, Object?> payload, bool cached) decoder,
     RequestCancellationToken? cancellationToken,
   }) async {
+    cancellationToken?.throwIfCancelled();
     final String cacheKey = CacheFacade.buildCacheKey(
       functionIdentifier: functionIdentifier,
       args: args,
@@ -333,29 +372,49 @@ class LyricsApi implements LyricsClient {
 
     // 每个调用方单独登记 waiter。取消一个调用方只结束自己的等待；只有最后
     // 一个 waiter 离开时才取消底层共享请求，避免误伤其他页面的同 key 搜索。
-    return _awaitInflightCall<T>(sharedCall, cancellationToken);
+    return _awaitInflightCall<T>(inflightKey, sharedCall, cancellationToken);
   }
 
   Future<T> _awaitInflightCall<T>(
+    String key,
     _SharedInflightCall call,
     RequestCancellationToken? cancellationToken,
   ) async {
     call.waiterCount += 1;
+    void Function()? removeCancellationListener;
     try {
       if (cancellationToken == null) {
         return (await call.future) as T;
       }
       cancellationToken.throwIfCancelled();
-      final Object? value = await Future.any<Object?>(<Future<Object?>>[
-        call.future,
-        cancellationToken.whenCancelled.then<Object?>((_) {
-          throw const RequestCancelledException();
-        }),
-      ]);
-      return value as T;
+      // 长寿命且未取消的 token 不能永久保留 Future.any 的等待分支。
+      // 完成或取消后移除监听；共享请求的成功/失败仍由每个 waiter 独立接收。
+      final waiter = Completer<T>();
+      call.future.then<void>(
+        (value) {
+          if (!waiter.isCompleted) waiter.complete(value as T);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!waiter.isCompleted) waiter.completeError(error, stack);
+        },
+      );
+      removeCancellationListener = cancellationToken.addCancellationListener(
+        () {
+          if (!waiter.isCompleted) {
+            waiter.completeError(const RequestCancelledException());
+          }
+        },
+      );
+      return await waiter.future;
     } finally {
+      removeCancellationListener?.call();
       call.waiterCount -= 1;
       if (call.waiterCount == 0 && !call.finished) {
+        // provider 可能尚未响应取消；先摘除旧入口，让同键新请求立即创建新调用。
+        // 迟到旧调用仍会收尾，但只能移除自己，不能碰新调用或提交半结果缓存。
+        if (identical(_inflightCacheCalls[key], call)) {
+          _inflightCacheCalls.remove(key);
+        }
         call.cancellationToken.cancel();
       }
     }
@@ -424,25 +483,16 @@ class LyricsApi implements LyricsClient {
   Future<T> _retryRequest<T>(
     Future<T> Function() action, {
     RequestCancellationToken? cancellationToken,
-  }) async {
+  }) {
     final RequestCancellationToken? token =
         cancellationToken ?? RequestCancellationToken.current;
-    try {
-      return await retryTimedOutRequest<T>(() async {
-        token?.throwIfCancelled();
-        final T value = await action();
-        token?.throwIfCancelled();
-        return value;
-      }, maxAttempts: _requestBudget.retryCount);
-    } on RequestCancelledException {
-      rethrow;
-    } on TimeoutException catch (error, stackTrace) {
-      throw LddcApiRequestException(
-        '请求超时: $error',
-        cause: error,
-        stackTrace: stackTrace,
-      );
-    }
+    // 重试耗尽后保留超时类型，候选列表流程才能区分超时与允许回退的业务失败。
+    return retryTimedOutRequest<T>(() async {
+      token?.throwIfCancelled();
+      final T value = await action();
+      token?.throwIfCancelled();
+      return value;
+    }, maxAttempts: _requestBudget.retryCount);
   }
 
   static Source? _resolveSource(Object? info) {

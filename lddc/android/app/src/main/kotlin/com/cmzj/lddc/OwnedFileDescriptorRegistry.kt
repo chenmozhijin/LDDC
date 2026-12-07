@@ -11,10 +11,11 @@ internal class OwnedFileDescriptorRegistry(
     private val closeOwnedDescriptor: (Int) -> Unit,
 ) {
     private val owned = linkedSetOf<Int>()
+    private var terminated = false
 
     @Synchronized
     fun register(fd: Int): Boolean {
-        if (fd < 0) {
+        if (fd < 0 || terminated) {
             return false
         }
         return owned.add(fd)
@@ -36,6 +37,9 @@ internal class OwnedFileDescriptorRegistry(
 
     fun closeAll(): Int {
         val descriptors = synchronized(this) {
+            // Activity 销毁是终态，必须与登记使用同一把锁；后台 open 可能此时
+            // 尚未返回，之后取得的 fd 只能由调用方立即关闭，不能再加入注册表。
+            terminated = true
             val snapshot = owned.toList()
             owned.clear()
             snapshot
@@ -52,4 +56,7 @@ internal class OwnedFileDescriptorRegistry(
 
     @Synchronized
     fun count(): Int = owned.size
+
+    @Synchronized
+    fun isTerminated(): Boolean = terminated
 }

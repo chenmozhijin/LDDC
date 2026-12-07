@@ -7,6 +7,7 @@ import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import '../files/background_file_io.dart';
 import '../lyrics_source/lyrics_source.dart';
 import 'batch_convert_locations.dart';
+import 'file_save_target.dart';
 
 /// 批量转换单条任务：读源与写目标（本地路径或 SAF 文档），外加可直接展示的目标落点。
 class BatchConvertItem {
@@ -17,7 +18,7 @@ class BatchConvertItem {
   });
 
   final BatchConvertSource source;
-  final BatchConvertTarget target;
+  final FileSaveTarget target;
 
   /// 目标落点的可读文本（SAF 为"树名/层级/文件名"，桌面端为本地路径）。
   ///
@@ -72,12 +73,17 @@ class BatchConvertProgressMessage {
   bool get isEmpty => code == BatchConvertProgressMessageCode.empty;
 }
 
-/// 单条状态回传（索引 + 状态）。
+/// 单条状态回传。失败时保留原异常，调用方可在对应队列项显示可处理的原因。
 class BatchConvertStatus {
-  const BatchConvertStatus({required this.type, required this.index});
+  const BatchConvertStatus({
+    required this.type,
+    required this.index,
+    this.error,
+  });
 
   final BatchConvertStatusType type;
   final int index;
+  final Object? error;
 }
 
 /// 进度事件：对齐Python版 `progress(text, value, max, status)`。
@@ -162,7 +168,7 @@ abstract interface class BatchConvertFileIo {
   /// 因此拒绝覆盖只能由调用方预检完成。
   Future<void> writeText({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String text,
     required bool allowOverwrite,
   });
@@ -172,7 +178,7 @@ abstract interface class BatchConvertFileIo {
   /// 返回 `null` 表示**无法确认**（例如树枚举失败）：调用方必须按失败处理，
   /// 不能当成"不存在"，否则权限问题会被误判为"无冲突"，
   /// 随后每个条目都会因拒绝覆盖而失败。
-  Future<bool?> targetExists(BatchConvertTarget target);
+  Future<bool?> targetExists(FileSaveTarget target);
 }
 
 final class DefaultBatchConvertFileIo implements BatchConvertFileIo {
@@ -189,7 +195,7 @@ final class DefaultBatchConvertFileIo implements BatchConvertFileIo {
   @override
   Future<void> writeText({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String text,
     required bool allowOverwrite,
   }) async {
@@ -207,45 +213,18 @@ final class DefaultBatchConvertFileIo implements BatchConvertFileIo {
     if (!sameFile && !allowOverwrite && await File(targetPath).exists()) {
       throw LddcApiParamsException('导出目标已存在: $targetPath');
     }
-    if (sameFile) {
-      await _writeReplacingOriginal(path: targetPath, text: text);
-      return;
-    }
+    // 同源与异源覆盖都使用唯一提交入口，不再 copy 后无条件删除恢复副本。
     await BackgroundFileIo.writeText(path: targetPath, text: text);
   }
 
   @override
-  Future<bool?> targetExists(BatchConvertTarget target) {
+  Future<bool?> targetExists(FileSaveTarget target) {
     if (target is! LocalFileTarget) {
       throw UnsupportedError('本地文件 IO 不能预检 SAF 目标，请改用 SafBatchConvertFileIo');
     }
     // 批量转换可能处理网络盘；异步检查避免阻塞 UI isolate。
     // ignore: avoid_slow_async_io
     return File(target.path).exists();
-  }
-
-  Future<void> _writeReplacingOriginal({
-    required String path,
-    required String text,
-  }) async {
-    final File target = File(path);
-    await target.parent.create(recursive: true);
-    final String temporaryPath =
-        '$path.lddc-tmp-${DateTime.now().microsecondsSinceEpoch}';
-    final File temporary = File(temporaryPath);
-    try {
-      // 覆盖源文件时先写临时文件，转换成功后再替换目标，避免解析失败或取消时
-      // 直接把用户原歌词截断为空文件；写入临时文件也走后台 helper，避免大文本
-      // 在当前 isolate 上执行完整落盘流程。
-      await BackgroundFileIo.writeText(path: temporaryPath, text: text);
-      await temporary.copy(path);
-    } finally {
-      // 清理临时文件不参与用户交互路径，仍用异步 IO 避免阻塞当前 isolate。
-      // ignore: avoid_slow_async_io
-      if (await temporary.exists()) {
-        await temporary.delete();
-      }
-    }
   }
 
   static bool _sameFilePath(String left, String right) {
@@ -351,6 +330,7 @@ class BatchConvertUseCase {
         latestStatus = BatchConvertStatus(
           type: BatchConvertStatusType.failure,
           index: index,
+          error: error,
         );
         logs.add(
           BatchConvertLogEntry(
@@ -396,7 +376,7 @@ class BatchConvertUseCase {
 
   Future<void> _writeConvertedFile({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String content,
     required bool allowOverwrite,
   }) async {

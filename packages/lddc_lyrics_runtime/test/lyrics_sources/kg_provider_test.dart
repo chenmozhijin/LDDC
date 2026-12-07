@@ -12,7 +12,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://complexsearch.kugou.com/v2/search/song'),
+            uri: Uri.parse('https://complexsearch.kugou.com/v2/search/song'),
             module: 'SearchSong',
             method: 'GET',
           ): <Object>[
@@ -73,7 +73,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://complexsearch.kugou.com/v1/search/album'),
+            uri: Uri.parse('https://complexsearch.kugou.com/v1/search/album'),
             module: 'SearchAlbum',
             method: 'GET',
           ): <Object>[
@@ -129,7 +129,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://complexsearch.kugou.com/v1/search/album'),
+            uri: Uri.parse('https://complexsearch.kugou.com/v1/search/album'),
             module: 'SearchAlbum',
             method: 'GET',
           ): <Object>[
@@ -180,7 +180,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://complexsearch.kugou.com/v1/search/album'),
+            uri: Uri.parse('https://complexsearch.kugou.com/v1/search/album'),
             module: 'SearchAlbum',
             method: 'GET',
           ): <Object>[
@@ -222,7 +222,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://openapi.kugou.com/kmr/v1/album_songlist'),
+            uri: Uri.parse('https://openapi.kugou.com/kmr/v1/album_songlist'),
             module: 'album_song_list',
             method: 'POST',
           ): <Object>[
@@ -348,7 +348,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://complexsearch.kugou.com/v2/search/song'),
+            uri: Uri.parse('https://complexsearch.kugou.com/v2/search/song'),
             module: 'SearchSong',
             method: 'GET',
           ): <Object>[
@@ -471,7 +471,7 @@ void main() {
             },
           ],
           _reqKey(
-            uri: Uri.parse('http://lyrics.kugou.com/download'),
+            uri: Uri.parse('https://lyrics.kugou.com/download'),
             module: 'Lyric',
             method: 'GET',
           ): <Object>[
@@ -510,7 +510,7 @@ void main() {
       final _FakeKgExecutor executor = _FakeKgExecutor(
         executeActions: <String, List<Object>>{
           _reqKey(
-            uri: Uri.parse('http://lyrics.kugou.com/download'),
+            uri: Uri.parse('https://lyrics.kugou.com/download'),
             module: 'Lyric',
             method: 'GET',
           ): <Object>[

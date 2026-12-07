@@ -7,6 +7,7 @@ import '../projection/desktop_lyrics_projection_runtime.dart';
 import '../projection/desktop_lyrics_scene.dart';
 import 'desktop_panel_host.dart';
 import 'desktop_window_interaction.dart';
+import 'desktop_window_app_configuration.dart';
 
 /// 桌面窗口后端聚合口。
 ///
@@ -80,6 +81,8 @@ class DesktopFloatingSessionSnapshot {
         const DesktopWindowActionSnapshot.empty(),
     DesktopLyricsInfoBadgeSnapshot infoBadge =
         const DesktopLyricsInfoBadgeSnapshot(),
+    DesktopWindowAppConfiguration appConfiguration =
+        DesktopWindowAppConfiguration.defaults,
   }) {
     return DesktopFloatingSessionSnapshot._(
       songId: songId,
@@ -97,6 +100,7 @@ class DesktopFloatingSessionSnapshot {
       refreshRate: refreshRate,
       actions: actions,
       infoBadge: infoBadge,
+      appConfiguration: appConfiguration,
     );
   }
 
@@ -121,7 +125,8 @@ class DesktopFloatingSessionSnapshot {
       hasStaticDisplay = false,
       refreshRate = -1,
       actions = const DesktopWindowActionSnapshot.empty(),
-      infoBadge = const DesktopLyricsInfoBadgeSnapshot();
+      infoBadge = const DesktopLyricsInfoBadgeSnapshot(),
+      appConfiguration = DesktopWindowAppConfiguration.defaults;
 
   const DesktopFloatingSessionSnapshot._({
     required this.songId,
@@ -139,6 +144,7 @@ class DesktopFloatingSessionSnapshot {
     required this.refreshRate,
     required this.actions,
     required this.infoBadge,
+    required this.appConfiguration,
   });
 
   final String? songId;
@@ -156,6 +162,7 @@ class DesktopFloatingSessionSnapshot {
   final int refreshRate;
   final DesktopWindowActionSnapshot actions;
   final DesktopLyricsInfoBadgeSnapshot infoBadge;
+  final DesktopWindowAppConfiguration appConfiguration;
 
   DesktopFloatingSessionSnapshot copyWith({bool? isPlaying}) {
     return DesktopFloatingSessionSnapshot(
@@ -174,6 +181,7 @@ class DesktopFloatingSessionSnapshot {
       refreshRate: refreshRate,
       actions: actions,
       infoBadge: infoBadge,
+      appConfiguration: appConfiguration,
     );
   }
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 搜索工具条来源选项。
 final class SearchToolbarSourceItem {

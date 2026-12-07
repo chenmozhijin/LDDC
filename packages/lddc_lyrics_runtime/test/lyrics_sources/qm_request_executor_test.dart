@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+import 'package:lddc_lyrics_runtime/src/api/lyrics_sources/lyrics_http_transport_adapters.dart';
 import '../support/internal_runtime_test_api.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
@@ -13,6 +14,73 @@ const String _firstQ36 = 'b925092ce71e51774071587c100013f14a01';
 const String _secondQ36 = 'cb4578cd9a55a5464ba75bea10001f91a70b';
 
 void main() {
+  group('QM 完整请求链', () {
+    final timeout = RequestTimeoutException(const Duration(milliseconds: 1));
+    final cancelled = RequestCancelledException();
+    final programmingError = StateError('测试代码错误');
+    for (final (name, error, stage, attempts) in [
+      ('注册取消', cancelled, 0, 1),
+      ('注册超时', timeout, 0, 2),
+      ('搜索取消', cancelled, 2, 1),
+      ('搜索超时', timeout, 2, 2),
+      ('搜索编程错误', programmingError, 2, 1),
+      ('取词取消', cancelled, 3, 1),
+      ('取词超时', timeout, 3, 2),
+    ]) {
+      test('$name 保留错误类型和次数且不缓存', () async {
+        final harness = _Harness([
+          if (stage >= 2) ...[
+            _FakeTransportAction.response(_qimeiResponse()),
+            _FakeTransportAction.response(_sessionResponse()),
+          ],
+          for (var index = 0; index < attempts; index++)
+            _FakeTransportAction.error(error),
+        ], useSharedAdapter: true);
+        final registry = createDefaultLyricsSourceRegistry(
+          cache: harness.cache,
+          qmClient: harness.client,
+        );
+        addTearDown(harness.disposeCache);
+        addTearDown(registry.close);
+        final api = createDefaultLyricsClient(
+          registry: registry,
+          cache: harness.cache,
+          requestBudget: const NetworkRequestBudget(
+            timeout: Duration(seconds: 1),
+            retryCount: 2,
+          ),
+        );
+        final isLyrics = stage == 3;
+
+        final operation = isLyrics
+            ? api.getLyrics(
+                info: SongInfo(
+                  source: Source.qm,
+                  id: '123',
+                  title: '测试歌曲',
+                  album: '测试专辑',
+                  durationMs: 1000,
+                ),
+              )
+            : api.search(
+                source: Source.qm,
+                keyword: '测试歌曲',
+                searchType: SearchType.song,
+              );
+        await expectLater(operation, throwsA(same(error)));
+        expect(harness.protocol.buildCalls, stage >= 2 ? 1 : attempts);
+        expect(
+          harness.transport.requests,
+          hasLength((stage >= 2 ? 2 : 0) + attempts),
+        );
+        final stats = await harness.cache.stats(
+          namespace: isLyrics ? 'lyrics_api.get_lyrics' : 'lyrics_api.search',
+        );
+        expect(stats.writes, 0);
+      });
+    }
+  });
+
   group('QmApiClientImpl', () {
     test('close 释放底层 transport', () async {
       final _Harness harness = _Harness(<_FakeTransportAction>[]);
@@ -561,13 +629,16 @@ final class _Harness {
     Future<void> Function(Duration duration)? sleep,
     Duration deviceRejectionCooldown = const Duration(seconds: 1),
     QmDeviceProfile profile = const QmDeviceProfile(),
+    bool useSharedAdapter = false,
   }) : store = PersistentCacheStore(executor: NativeDatabase.memory()),
        transport = _FakeQmHttpTransport(actions),
        protocol = _FakeQimeiWorker(qimeiValues) {
     cache = CacheFacade(store: store);
     client = QmApiClientImpl(
       identityRepository: QmDeviceIdentityRepository(cache: cache),
-      transport: transport,
+      transport: useSharedAdapter
+          ? QmHttpTransportAdapter(transport)
+          : transport,
       protocolWorker: protocol,
       profile: profile,
       businessResponseDecoder: _identityDecoder,
@@ -654,13 +725,27 @@ final class _ThrowingQimeiWorker implements QimeiProtocolWorker {
   }
 }
 
-final class _FakeQmHttpTransport implements QmHttpTransport {
+final class _FakeQmHttpTransport implements QmHttpTransport, HttpTransport {
   _FakeQmHttpTransport(this._actions);
 
   final List<_FakeTransportAction> _actions;
   final List<_CapturedRequest> requests = <_CapturedRequest>[];
   int _cursor = 0;
   bool closed = false;
+
+  @override
+  Future<HttpTransportResponse> send(HttpTransportRequest request) async {
+    final response = await post(
+      uri: request.uri,
+      headers: request.headers,
+      body: request.body!,
+      timeout: request.timeout,
+    );
+    return HttpTransportResponse(
+      statusCode: response.statusCode,
+      body: response.body,
+    );
+  }
 
   @override
   Future<void> close() async {

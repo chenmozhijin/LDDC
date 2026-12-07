@@ -1,4 +1,5 @@
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 /// 搜索批量保存单次运行所需配置。
 final class SearchBatchSaveOptions {
@@ -90,12 +91,12 @@ class SearchBatchSaveResult {
 
 /// 批量保存取消令牌。
 class SearchBatchSaveCancellationToken {
-  bool _cancelled = false;
+  final RequestCancellationToken requestToken = RequestCancellationToken();
 
-  bool get isCancelled => _cancelled;
+  bool get isCancelled => requestToken.isCancelled;
 
   void cancel() {
-    _cancelled = true;
+    requestToken.cancel();
   }
 }
 

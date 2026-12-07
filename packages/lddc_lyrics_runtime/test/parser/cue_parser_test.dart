@@ -159,8 +159,8 @@ FILE "disc.flac" WAVE
       expect(
         () => cue.toSongInfos(),
         throwsA(
-          isA<StateError>().having(
-            (StateError e) => e.message,
+          isA<FormatException>().having(
+            (FormatException e) => e.message,
             'message',
             contains('INDEX 01'),
           ),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
@@ -126,6 +126,34 @@ void main() {
       isNull,
     );
     expect(find.text('准备中'), findsOneWidget);
+  });
+
+  testWidgets('移动端偏移按钮提供48dp命中区和双向可访问名称', (WidgetTester tester) async {
+    int offsetMs = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
+        home: Scaffold(
+          body: LyricsOffsetStepper(
+            offsetMs: offsetMs,
+            strings: LyricsUiStrings.zhHans(),
+            onChanged: (int value) => offsetMs = value,
+          ),
+        ),
+      ),
+    );
+
+    final Finder buttons = find.byType(IconButton);
+    expect(
+      tester.widgetList<IconButton>(buttons).map((button) => button.tooltip),
+      <String>['减少歌词时间偏移 100 毫秒', '增加歌词时间偏移 100 毫秒'],
+    );
+    expect(tester.getSize(buttons.at(0)), const Size(48, 48));
+    expect(tester.getSize(buttons.at(1)), const Size(48, 48));
+
+    final Rect decrementRect = tester.getRect(buttons.at(0));
+    await tester.tapAt(decrementRect.topLeft + const Offset(1, 1));
+    expect(offsetMs, -100);
   });
 
   testWidgets('LyricsLanguageSegments 在全部选择组合下保持固定尺寸', (

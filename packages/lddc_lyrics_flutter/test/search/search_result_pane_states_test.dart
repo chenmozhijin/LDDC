@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -61,6 +61,40 @@ void main() {
 
     expect(find.text('没有找到结果'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('旧搜索被新关键词取代后显示停止说明且不渲染迟到结果', (WidgetTester tester) async {
+    final Completer<APIResultList<SourceAware>> request =
+        Completer<APIResultList<SourceAware>>();
+    final SearchWorkflowController controller =
+        createIdleSearchWorkflowController(
+          lyricsClient: _ScriptedLyricsClient(
+            (_, _, _, _, _) => request.future,
+          ),
+        );
+    addTearDown(controller.dispose);
+    controller.setKeyword('old keyword');
+    final Future<void> searching = controller.search();
+    await _waitUntil(tester, () => controller.state.isSearching);
+
+    controller.setKeyword('current keyword');
+    request.complete(_result(<SourceAware>[_song('old', 'Stale Result')]));
+    await searching;
+
+    expect(controller.state.isSearching, isFalse);
+    expect(
+      controller.state.tableState,
+      isA<AsyncEmpty<List<SourceAware>>>().having(
+        (AsyncEmpty<List<SourceAware>> state) => state.message,
+        'message',
+        SearchTableStatusMessageCode.searchStopped,
+      ),
+    );
+    await _pumpPane(tester, controller);
+
+    expect(find.text('搜索已停止，请重新搜索当前关键词'), findsOneWidget);
+    expect(find.text('Stale Result'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

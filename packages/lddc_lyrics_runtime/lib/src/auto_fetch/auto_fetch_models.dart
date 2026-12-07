@@ -1,4 +1,5 @@
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+import '../network/request_cancellation.dart';
 
 /// 自动获取歌词请求参数。
 class AutoFetchRequest {
@@ -8,7 +9,7 @@ class AutoFetchRequest {
     Iterable<Source> sources = const <Source>[Source.qm, Source.kg, Source.ne],
     this.includeSearchResults = false,
     this.timeout = const Duration(seconds: 30),
-    this.shouldCancel,
+    this.cancellationToken,
   }) : sources = List<Source>.unmodifiable(sources) {
     if (!minScore.isFinite) {
       throw ArgumentError.value(minScore, 'minScore', '必须是有限数值');
@@ -29,9 +30,8 @@ class AutoFetchRequest {
   final bool includeSearchResults;
   final Duration timeout;
 
-  /// 协作式取消检查。底层网络请求可能无法立即终止，但自动获取会在每个异步
-  /// 边界停止消费迟到结果，也不会继续请求后续候选。
-  final bool Function()? shouldCancel;
+  /// 同一个任务令牌既终止上层等待，也传给真实网络请求；不再只轮询迟到结果。
+  final RequestCancellationToken? cancellationToken;
 }
 
 /// 自动获取歌词输出。

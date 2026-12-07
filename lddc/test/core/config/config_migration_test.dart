@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/infra/storage/legacy_config_file_codec.dart';
 
 void main() {
   group('ConfigMigrator', () {
@@ -12,7 +13,9 @@ void main() {
         'legacy.extra': 1,
       };
 
-      final ConfigMigrationResult result = ConfigMigrator.migrate(legacy);
+      final ConfigMigrationResult result = ConfigMigrator.migrate(
+        const LegacyConfigFileCodec().decode(legacy),
+      );
       final Map<String, Object?> migrated = result.values!;
 
       expect(result.sourceVersion, 0);

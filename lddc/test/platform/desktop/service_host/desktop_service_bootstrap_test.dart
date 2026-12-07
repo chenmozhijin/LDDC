@@ -283,6 +283,32 @@ void main() {
     expect(payload['version'], isNotNull);
   });
 
+  test('插件发现文件写入失败时仍可启动主窗口并取得单实例锁', () async {
+    final Directory infoDirectory =
+        (await createPaths().resolveInfoFile()).parent;
+    await infoDirectory.parent.create(recursive: true);
+    // 用普通文件占据目标目录，稳定触发文件系统错误，无需修改系统权限。
+    await File(infoDirectory.path).create();
+    final _FakeSingletonBootstrapPort port = _FakeSingletonBootstrapPort(
+      claimResult: DesktopPrimaryClaimResult.primary,
+    );
+    final DesktopServiceBootstrap bootstrap = DesktopServiceBootstrap(
+      infoWriter: createInfoWriter(),
+      singletonPort: port,
+    );
+    addTearDown(bootstrap.dispose);
+
+    final DesktopServiceEntrypointResult result = await bootstrap
+        .prepareEntrypoint(
+          windowLaunch: const DesktopWindowLaunchArguments.main(),
+          launchArguments: const DesktopServiceLaunchArguments(),
+        );
+
+    expect(result.shouldRunApp, isTrue);
+    expect(bootstrap.isPrimaryInstance, isTrue);
+    expect(port.claimedPrimary, isTrue);
+  });
+
   test('多个启动入口并发刷新 info.json 不共享临时文件且结果保持可解析', () async {
     final DesktopServiceInfoWriter writer = createInfoWriter();
 

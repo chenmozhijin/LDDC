@@ -1,3 +1,7 @@
+// Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+// 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 import 'app_localizations.dart';
@@ -7,6 +11,52 @@ import 'app_localizations.dart';
 /// The translations for Japanese (`ja`).
 class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
+
+  @override
+  String get settingsSafPermissionsTitle => 'フォルダーへのアクセス';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'LDDC が既定の保存先にアクセスできません。フォルダー選択から再度許可してください。';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      '保存先へのアクセスを保存できませんでした。フォルダー選択から再選択してください。';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      'アクセスを解除すると、このフォルダーを使用中の処理が停止します。再び使用するにはフォルダーを選び直してください。';
+
+  @override
+  String get settingsSafPermissionsRefresh => 'アクセス権を更新';
+
+  @override
+  String get settingsSafPermissionsEmpty => '保存されたアクセス権はありません。';
+
+  @override
+  String get settingsSafPermissionsLoadFailed => 'アクセス権を読み込めませんでした。再試行してください。';
+
+  @override
+  String get settingsSafPermissionsRelease => 'アクセスを解除';
+
+  @override
+  String get settingsSafPermissionsReleasing => '関連する処理を停止してアクセスを解除しています…';
+
+  @override
+  String get settingsSafPermissionsReleased => 'アクセスを解除しました';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed =>
+      'アクセスを解除できませんでした。再試行してください。';
+
+  @override
+  String get safPermissionRevoked => 'アクセス権が無効です。対象のフォルダーを選び直してください。';
+
+  @override
+  String get safPermissionRead => '読み取り';
+
+  @override
+  String get safPermissionWrite => '書き込み';
 
   @override
   String get commonSelectedFolder => '選択したフォルダー';
@@ -25,6 +75,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get commonFailed => '失敗した';
+
+  @override
+  String get commonCustom => 'カスタム';
 
   @override
   String get commonSkipped => 'スキップされました';
@@ -936,6 +989,31 @@ class AppLocalizationsJa extends AppLocalizations {
   String get batchConvertPageErrorFallback => 'バッチ変換ページでエラーが発生しました';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return 'ファイルを読み込めませんでした: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return 'フォルダーを選択できませんでした: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return '選択したフォルダーを読み込めませんでした: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return 'フォルダーをスキャンできませんでした: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return 'フォルダーのスキャンに失敗しました: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => '再インポート';
 
   @override
@@ -1202,6 +1280,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get searchTableStatusNoResults => '一致する結果が見つかりませんでした';
+
+  @override
+  String get searchTableStatusStopped => '検索は停止しました。現在のキーワードで再度検索してください。';
 
   @override
   String get searchTableStatusEmptyList => 'リストは空です';
@@ -2359,10 +2440,49 @@ class AppLocalizationsJa extends AppLocalizations {
   String get desktopWindowInfoInstrumental => 'インストゥルメンタル';
 
   @override
+  String get desktopLyricsAutoFetching => '歌詞を自動取得しています...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText => '自動取得した歌詞はプレーンテキストのため表示できません。';
+
+  @override
+  String get desktopLyricsInstrumental => 'インストゥルメンタル';
+
+  @override
+  String get desktopLyricsMissingSongInfo => 'タイトルまたはファイル名がないため、歌詞を自動取得できません。';
+
+  @override
   String get desktopWindowControlConnectionLost =>
       'プレーヤーの接続が失われました。アクションは実行されませんでした。';
 
   @override
   String get desktopWindowClientDisconnected =>
       'プレーヤーの接続が失われました。デスクトップの歌詞が閉じられました。';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed => '取得した歌詞を自動保存できませんでした。';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed => '曲の歌詞リンク設定を更新できませんでした。';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip => '歌詞のオフセットを100ミリ秒減らす';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip => '歌詞のオフセットを100ミリ秒増やす';
+
+  @override
+  String get localMatchQueueMoreActions => 'キューのその他の操作';
+
+  @override
+  String get localMatchScoreDecrease => '最低一致スコアを下げる';
+
+  @override
+  String get localMatchScoreIncrease => '最低一致スコアを上げる';
+
+  @override
+  String get openLyricsClearSessionTitle => '現在のセッションを消去しますか？';
+
+  @override
+  String get openLyricsClearSessionMessage => '現在の歌詞セッションを閉じます。未保存の変更は失われます。';
 }

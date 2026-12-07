@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 import '../../core/config/config_repository.dart';
 import 'app_storage_paths_io.dart';
@@ -51,6 +52,10 @@ class JsonFileConfigStorage implements ConfigStorage {
     }
     final Map<String, Object?> encoded = _codec.encode(values);
     final JsonEncoder encoder = const JsonEncoder.withIndent('    ');
-    await file.writeAsString(encoder.convert(encoded));
+    // 与歌词保存共用同目录提交，配置编码/写入失败不能截断上次有效配置。
+    await BackgroundFileIo.writeText(
+      path: file.path,
+      text: encoder.convert(encoded),
+    );
   }
 }

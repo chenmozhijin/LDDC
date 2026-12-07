@@ -83,25 +83,50 @@ internal class SafFileDescriptorChannelHandler(
             result.error("invalid_argument", "uri 不能为空", null)
             return
         }
-        try {
-            val descriptor = gateway.open(normalizedUri, mode)
-            if (descriptor == null) {
-                result.error("open_fd_failed", "无法打开 SAF 文件描述符", null)
-                return
-            }
-            if (!ownedFileDescriptors.register(descriptor.fd)) {
-                // 注册冲突时新 fd 尚未交给 Dart，必须在失败前立即归还系统。
-                gateway.close(descriptor.fd)
-                result.error("fd_registry_conflict", "SAF 文件描述符所有权冲突", null)
-                return
-            }
-            result.success(mapOf("fd" to descriptor.fd, "nameHint" to descriptor.nameHint))
+        if (ownedFileDescriptors.isTerminated()) {
+            result.error("activity_destroyed", "Activity 已销毁", null)
+            return
+        }
+        // 只把 provider 的打开异常映射为业务错误。通道回复本身失败不能进入
+        // 这个 catch，否则既泄漏已登记 fd，又会对同一个请求再次回复。
+        val descriptor = try {
+            gateway.open(normalizedUri, mode)
         } catch (error: SecurityException) {
             result.error("permission_denied", "SAF 权限不足: ${error.message}", null)
+            return
         } catch (error: FileNotFoundException) {
             result.error("file_not_found", "SAF 文件不存在: ${error.message}", null)
+            return
         } catch (error: Exception) {
             result.error("open_fd_failed", "打开 SAF 文件描述符失败: ${error.message}", null)
+            return
+        }
+        if (descriptor == null) {
+            result.error("open_fd_failed", "无法打开 SAF 文件描述符", null)
+            return
+        }
+        val rejectedCode: String?
+        try {
+            rejectedCode = synchronized(ownedFileDescriptors) {
+                // 登记和成功回复共用销毁锁，避免 closeAll 已关闭 fd 后才回复旧整数。
+                // provider IO 在锁外执行，主线程只会等待一次短小的通道回复。
+                when {
+                    ownedFileDescriptors.isTerminated() -> "activity_destroyed"
+                    !ownedFileDescriptors.register(descriptor.fd) -> "fd_registry_conflict"
+                    else -> {
+                        result.success(mapOf("fd" to descriptor.fd, "nameHint" to descriptor.nameHint))
+                        null
+                    }
+                }
+            }
+        } catch (failure: Throwable) {
+            ownedFileDescriptors.close(descriptor.fd)
+            throw failure
+        }
+        if (rejectedCode != null) {
+            // open 在销毁后迟到或登记冲突：这个结果尚未交给 Dart，立即归还系统。
+            gateway.close(descriptor.fd)
+            result.error(rejectedCode, "SAF 文件描述符未被接纳", null)
         }
     }
 }

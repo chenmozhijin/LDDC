@@ -25,6 +25,7 @@ final class AndroidSafAudioMetadataReader
   }) async {
     int? fileDescriptor;
     TaglibBackendSession? session;
+    var readFailed = false;
     try {
       final AndroidSafOpenedFileDescriptor opened = await _safFdPort
           .openReadOnlyFd(uri);
@@ -48,13 +49,23 @@ final class AndroidSafAudioMetadataReader
         trackNumber: tags.track <= 0 ? null : tags.track,
         cuesheet: _readCuesheet(propertyMap),
       );
+    } catch (_) {
+      readFailed = true;
+      rethrow;
     } finally {
-      session?.close();
-      if (fileDescriptor != null) {
-        try {
-          await _safFdPort.closeFd(fileDescriptor);
-        } catch (_) {
-          // fd 关闭失败不能覆盖读取结果；泄漏风险由测试断言 closedFds 兜底。
+      try {
+        session?.close();
+      } catch (_) {
+        // 读取和会话关闭都失败时，保留最早的读取错误及其堆栈。
+        if (!readFailed) rethrow;
+      } finally {
+        // SAF fd 由读取器持有。即使 TagLib 会话关闭抛错，也要归还给平台。
+        if (fileDescriptor != null) {
+          try {
+            await _safFdPort.closeFd(fileDescriptor);
+          } catch (_) {
+            // 平台关闭错误沿用现有约定，保留读取结果或更早的错误。
+          }
         }
       }
     }

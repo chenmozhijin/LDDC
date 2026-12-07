@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +7,7 @@ import 'package:lddc/src/app/bootstrap/app_providers.dart';
 import 'package:lddc/src/app/bootstrap/app_runtime_providers.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc/src/features/batch_convert/application/batch_convert_dependencies.dart';
 import 'package:lddc/src/features/batch_convert/application/batch_convert_input_picker.dart';
@@ -292,7 +293,7 @@ Widget _buildScopeApp(ProviderContainer container) {
     container: container,
     child: MaterialApp(
       locale: const Locale('zh'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: const Scaffold(body: AppBatchConvertPageScope()),
     ),
@@ -394,6 +395,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   }
 
   @override
+  Future<void> releaseTreePermission(String uri) async {}
+
+  @override
   Future<void> persistTreePermission(String uri) async {
     persistedUris.add(uri);
   }
@@ -404,21 +408,17 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   }
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    if (offset != 0) {
-      return AndroidSafTreePage(
-        entries: const <AndroidSafTreeEntry>[],
-        nextOffset: null,
+    int chunkSize = 128,
+  }) async* {
+    final entries = childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
+    for (int offset = 0; offset < entries.length; offset += chunkSize) {
+      yield entries.sublist(
+        offset,
+        (offset + chunkSize).clamp(0, entries.length),
       );
     }
-    return AndroidSafTreePage(
-      entries: childrenByUri[uri] ?? const <AndroidSafTreeEntry>[],
-      nextOffset: null,
-    );
   }
 
   @override

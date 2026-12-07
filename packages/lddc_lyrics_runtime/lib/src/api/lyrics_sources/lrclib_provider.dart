@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -187,10 +188,20 @@ class LrclibLyricsProvider
   }) async {
     try {
       return await _requestExecutor(endpoint: endpoint, params: params);
+    } on RequestCancelledException {
+      // 取消是控制流，不包装成业务错误，避免触发来源回退或重新请求。
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } on LddcApiRequestException {
       rethrow;
-    } catch (error) {
-      throw LddcApiRequestException('lrclib API请求失败: $error');
+    } on Exception catch (error, stackTrace) {
+      // 保留协议与网络失败的原始诊断，编程错误直接交给调用方。
+      throw LddcApiRequestException(
+        'lrclib API请求失败: $error',
+        cause: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 

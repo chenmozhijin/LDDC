@@ -82,6 +82,136 @@ FILE "disc.flac" WAVE
 
       expect(result.entries, hasLength(1));
       expect(result.entries.single.displayPath, 'root/Album/disc.flac');
+      expect(result.entries.single.safRelativePath, 'Album/disc.flac');
+    });
+
+    test('多个嵌套目录中的外置 CUE 共用一次目录索引', () async {
+      const String rootUri = 'content://tree/root';
+      const String albumUri = 'content://doc/album';
+      const String discAUri = 'content://doc/album/disc-a';
+      const String discBUri = 'content://doc/album/disc-b';
+      const String cueAUri = 'content://doc/album/disc-a/track-a.cue';
+      const String cueBUri = 'content://doc/album/disc-b/track-b.cue';
+      const String audioAUri = 'content://doc/album/disc-a/track-a.flac';
+      const String audioBUri = 'content://doc/album/disc-b/track-b.flac';
+      final _FakeAndroidSafTreePort treePort = _FakeAndroidSafTreePort(
+        childrenByUri: <String, List<AndroidSafTreeEntry>>{
+          rootUri: const <AndroidSafTreeEntry>[
+            AndroidSafTreeEntry(
+              uri: albumUri,
+              displayName: 'Album',
+              mimeType: 'vnd.android.document/directory',
+              isDirectory: true,
+              isFile: false,
+            ),
+          ],
+          albumUri: const <AndroidSafTreeEntry>[
+            AndroidSafTreeEntry(
+              uri: discAUri,
+              displayName: 'Disc A',
+              mimeType: 'vnd.android.document/directory',
+              isDirectory: true,
+              isFile: false,
+            ),
+            AndroidSafTreeEntry(
+              uri: discBUri,
+              displayName: 'Disc B',
+              mimeType: 'vnd.android.document/directory',
+              isDirectory: true,
+              isFile: false,
+            ),
+          ],
+          discAUri: const <AndroidSafTreeEntry>[
+            AndroidSafTreeEntry(
+              uri: cueAUri,
+              displayName: 'Track A.cue',
+              mimeType: 'text/plain',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: audioAUri,
+              displayName: 'Track A.flac',
+              mimeType: 'audio/flac',
+              isDirectory: false,
+              isFile: true,
+            ),
+          ],
+          discBUri: const <AndroidSafTreeEntry>[
+            AndroidSafTreeEntry(
+              uri: cueBUri,
+              displayName: 'Track B.cue',
+              mimeType: 'text/plain',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: audioBUri,
+              displayName: 'Track B.flac',
+              mimeType: 'audio/flac',
+              isDirectory: false,
+              isFile: true,
+            ),
+          ],
+        },
+        bytesByUri: <String, Uint8List>{},
+      );
+      final _FakeAndroidSafContentPort contentPort = _FakeAndroidSafContentPort(
+        bytesByUri: <String, Uint8List>{
+          cueAUri: Uint8List.fromList(
+            'FILE "Track A.flac" WAVE\n  TRACK 01 AUDIO\n    TITLE "External Cue A"\n    INDEX 01 00:00:00'
+                .codeUnits,
+          ),
+          cueBUri: Uint8List.fromList(
+            'FILE "Track B.flac" WAVE\n  TRACK 01 AUDIO\n    TITLE "External Cue B"\n    INDEX 01 00:00:00'
+                .codeUnits,
+          ),
+        },
+      );
+      final _FakeAndroidSafAudioMetadataPort metadataPort =
+          _FakeAndroidSafAudioMetadataPort(
+            metadataByUri: const <String, AndroidSafAudioMetadata>{
+              audioAUri: AndroidSafAudioMetadata(
+                nameHint: 'Track A.flac',
+                title: 'Disc A',
+                artist: 'Fixture Singer',
+                album: 'Album',
+                durationMs: 180000,
+                trackNumber: 1,
+                cuesheet: null,
+              ),
+              audioBUri: AndroidSafAudioMetadata(
+                nameHint: 'Track B.flac',
+                title: 'Disc B',
+                artist: 'Fixture Singer',
+                album: 'Album',
+                durationMs: 180000,
+                trackNumber: 1,
+                cuesheet: null,
+              ),
+            },
+          );
+      final AndroidSafLocalMatchGetInfosResult result =
+          await AndroidSafLocalMatchGetInfosUseCase(
+            treePort: treePort,
+            contentPort: contentPort,
+            audioMetadataPort: metadataPort,
+          ).run(rootTree: const AndroidSafTreeToken(uri: rootUri));
+
+      expect(result.cancelled, isFalse);
+      expect(result.errors, isEmpty);
+      expect(
+        result.entries.map((LocalMatchSongEntry entry) => entry.songInfo.title),
+        unorderedEquals(<String>['External Cue A', 'External Cue B']),
+      );
+      expect(treePort.listCalls, <String, int>{
+        rootUri: 1,
+        albumUri: 1,
+        discAUri: 1,
+        discBUri: 1,
+      });
+      expect(metadataPort.readUris.toSet(), <String>{audioAUri, audioBUri});
+      expect(treePort.activeSessions, 0);
     });
 
     test('先解析外部 cue 并排除已覆盖音频，再解析普通音频', () async {
@@ -207,6 +337,152 @@ FILE "disc.flac" WAVE
       expect(progress.last.text, isEmpty);
     });
 
+    test('缺少 INDEX 01 的外部 CUE 不截断后续文件并处理关联音频', () async {
+      const String rootUri = 'content://tree/root';
+      const String cue1 = 'content://doc/01-good.cue';
+      const String cue2 = 'content://doc/02-bad.cue';
+      const String cue3 = 'content://doc/03-later.cue';
+      const String audio1 = 'content://doc/1.flac';
+      const String audio2 = 'content://doc/2.flac';
+      const String audio3 = 'content://doc/3.flac';
+      final _FakeAndroidSafTreePort treePort = _FakeAndroidSafTreePort(
+        childrenByUri: <String, List<AndroidSafTreeEntry>>{
+          rootUri: const <AndroidSafTreeEntry>[
+            AndroidSafTreeEntry(
+              uri: cue1,
+              displayName: '01-good.cue',
+              mimeType: 'text/plain',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: audio1,
+              displayName: '1.flac',
+              mimeType: 'audio/flac',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: cue2,
+              displayName: '02-bad.cue',
+              mimeType: 'text/plain',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: audio2,
+              displayName: '2.flac',
+              mimeType: 'audio/flac',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: cue3,
+              displayName: '03-later.cue',
+              mimeType: 'text/plain',
+              isDirectory: false,
+              isFile: true,
+            ),
+            AndroidSafTreeEntry(
+              uri: audio3,
+              displayName: '3.flac',
+              mimeType: 'audio/flac',
+              isDirectory: false,
+              isFile: true,
+            ),
+          ],
+        },
+        bytesByUri: <String, Uint8List>{},
+      );
+      final _FakeAndroidSafContentPort contentPort = _FakeAndroidSafContentPort(
+        bytesByUri: <String, Uint8List>{
+          cue1: Uint8List.fromList(
+            'FILE "1.flac" WAVE\n  TRACK 01 AUDIO\n    TITLE "Good before"\n    INDEX 01 00:00:00'
+                .codeUnits,
+          ),
+          cue2: Uint8List.fromList(
+            'FILE "2.flac" WAVE\n  TRACK 02 AUDIO\n    TITLE "Missing index"'
+                .codeUnits,
+          ),
+          cue3: Uint8List.fromList(
+            'FILE "3.flac" WAVE\n  TRACK 03 AUDIO\n    TITLE "Good after"\n    INDEX 01 00:00:00'
+                .codeUnits,
+          ),
+        },
+      );
+      final _FakeAndroidSafAudioMetadataPort metadataPort =
+          _FakeAndroidSafAudioMetadataPort(
+            metadataByUri: const <String, AndroidSafAudioMetadata>{
+              audio1: AndroidSafAudioMetadata(
+                nameHint: '1.flac',
+                title: 'Audio 1',
+                artist: null,
+                album: null,
+                durationMs: 1000,
+                trackNumber: null,
+                cuesheet: null,
+              ),
+              audio2: AndroidSafAudioMetadata(
+                nameHint: '2.flac',
+                title: 'Audio 2',
+                artist: null,
+                album: null,
+                durationMs: 1000,
+                trackNumber: null,
+                cuesheet: null,
+              ),
+              audio3: AndroidSafAudioMetadata(
+                nameHint: '3.flac',
+                title: 'Audio 3',
+                artist: null,
+                album: null,
+                durationMs: 1000,
+                trackNumber: null,
+                cuesheet: null,
+              ),
+            },
+          );
+
+      final AndroidSafLocalMatchGetInfosResult result =
+          await AndroidSafLocalMatchGetInfosUseCase(
+            treePort: treePort,
+            contentPort: contentPort,
+            audioMetadataPort: metadataPort,
+          ).run(
+            rootTree: const AndroidSafTreeToken(
+              uri: rootUri,
+              displayName: 'root',
+            ),
+          );
+
+      expect(result.cancelled, isFalse);
+      expect(result.errors, hasLength(1));
+      expect(result.errors.single, contains('INDEX 01'));
+      expect(result.errors.single, contains(cue2));
+      // 读取过时长不能证明歌曲已输出；坏 CUE 不能排除关联的普通音频。
+      expect(result.entries, hasLength(3));
+      expect(
+        result.entries.map((LocalMatchSongEntry entry) => entry.songInfo.title),
+        containsAll(<String?>['Good before', 'Audio 2', 'Good after']),
+      );
+      expect(
+        result.entries.where(
+          (LocalMatchSongEntry entry) => entry.songInfo.fromCue,
+        ),
+        hasLength(2),
+      );
+      expect(metadataPort.readUris, contains(audio2));
+      expect(
+        result.entries
+            .singleWhere(
+              (LocalMatchSongEntry entry) => entry.songInfo.path == audio2,
+            )
+            .songInfo
+            .fromCue,
+        isFalse,
+      );
+    });
+
     test('音频内嵌 cuesheet 优先按多轨输出 SongInfo', () async {
       const String rootUri = 'content://tree/root';
       const String albumUri = 'content://doc/album.flac';
@@ -269,6 +545,10 @@ FILE "album.flac" WAVE
       // CUE 多轨条目同样要带可读位置：按 CUE 声明的位置拼，不解析 URI。
       expect(result.entries[0].displayPath, 'root/album.flac');
       expect(result.entries[1].displayPath, 'root/album.flac');
+      expect(result.entries.map((entry) => entry.safRelativePath), <String>[
+        'album.flac',
+        'album.flac',
+      ]);
       expect(
         result.entries.every(
           (LocalMatchSongEntry item) => item.songInfo.fromCue,
@@ -346,11 +626,13 @@ FILE "album.flac" WAVE
       expect(first.cancelled, isTrue);
       expect(first.checkpoint, isNotNull);
       expect(first.entries, isEmpty);
+      expect(treePort.activeSessions, 0);
       expect(deliveredEntries.length, greaterThan(0));
       expect(deliveredEntries.length, lessThan(1005));
       expect(first.checkpoint!.stage, AndroidSafScanStage.audioParsing);
-      expect(first.checkpoint!.pendingFiles.length, lessThanOrEqualTo(128));
-      expect(first.checkpoint!.seenFileUris.length, lessThan(1005));
+      // 检查点只有位置与计数，不再持有随整树增长的URI/排除集合。
+      expect(first.checkpoint!.lastAudioId, greaterThan(0));
+      expect(first.checkpoint!.processedAudioFileCount, greaterThan(0));
 
       final AndroidSafLocalMatchGetInfosResult resumed = await useCase.run(
         rootTree: const AndroidSafTreeToken(uri: rootUri, displayName: 'root'),
@@ -363,6 +645,7 @@ FILE "album.flac" WAVE
       );
 
       expect(resumed.cancelled, isFalse);
+      expect(treePort.activeSessions, 0);
       expect(resumed.entries, isEmpty);
       expect(deliveredEntries.length, 1005);
       expect(deliveredBatchSizes.every((int size) => size <= 64), isTrue);
@@ -503,7 +786,7 @@ FILE "album.flac" WAVE
 
       expect(result.cancelled, isFalse);
       expect(result.entries, hasLength(1));
-      expect(treePort.listCalls[rootUri], 2);
+      expect(treePort.listCalls[rootUri], 1);
     });
   });
 }
@@ -517,25 +800,27 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   final Map<String, List<AndroidSafTreeEntry>> childrenByUri;
   final Map<String, Uint8List> bytesByUri;
   final Map<String, int> listCalls = <String, int>{};
+  int activeSessions = 0;
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
+    int chunkSize = 128,
+  }) async* {
     listCalls.update(uri, (int value) => value + 1, ifAbsent: () => 1);
-    final List<AndroidSafTreeEntry> entries =
-        childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
-    final int end = offset + limit < entries.length
-        ? offset + limit
-        : entries.length;
-    return AndroidSafTreePage(
-      entries: offset >= entries.length
-          ? const <AndroidSafTreeEntry>[]
-          : entries.sublist(offset, end),
-      nextOffset: end < entries.length ? end : null,
-    );
+    activeSessions += 1;
+    try {
+      final List<AndroidSafTreeEntry> entries =
+          childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
+      for (int offset = 0; offset < entries.length; offset += chunkSize) {
+        yield entries.sublist(
+          offset,
+          (offset + chunkSize).clamp(0, entries.length),
+        );
+      }
+    } finally {
+      activeSessions -= 1;
+    }
   }
 
   @override
@@ -547,6 +832,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}

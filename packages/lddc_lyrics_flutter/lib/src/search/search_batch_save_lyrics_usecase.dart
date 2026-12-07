@@ -6,7 +6,7 @@ import 'search_batch_save_executor.dart';
 import 'search_batch_save_models.dart';
 
 typedef SearchLyricsSavePersistenceFactory =
-    LyricsSavePersistencePort Function(String target);
+    LyricsSavePersistencePort Function();
 
 /// 搜索页专辑/歌单批量保存用例。
 class SearchBatchSaveLyricsUseCase {
@@ -29,8 +29,9 @@ class SearchBatchSaveLyricsUseCase {
   }) async {
     return SearchBatchSaveExecutor(
       lyricsApi: _lyricsApi,
-      persistencePort: _persistenceFactory(saveFolder),
+      persistencePort: _persistenceFactory(),
     ).execute(
+      saveFolder: saveFolder,
       songs: songs,
       langs: langs,
       lyricsFormat: lyricsFormat,

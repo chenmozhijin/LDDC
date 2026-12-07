@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:ffi/ffi.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:lddc/src/app/bootstrap/app_runtime_providers.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/accessibility/app_action_semantics.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -21,6 +24,8 @@ import 'package:lddc/src/features/open_lyrics/application/open_lyrics_page_state
 import 'package:lddc/src/features/open_lyrics/presentation/open_lyrics_page.dart';
 import 'package:lddc/src/platform/drag_drop/drag_drop_port.dart';
 import 'package:lddc/src/shared/ui/components/desktop_page_interaction_scope.dart';
+import 'package:path/path.dart' as p;
+import 'package:win32/win32.dart' as win32;
 
 void main() {
   group('OpenLyricsPageController', () {
@@ -95,6 +100,351 @@ void main() {
       expect(state.previewText, contains('原文'));
       expect(lyricsApi.lastPath, isNull);
       expect(lyricsApi.lastData, isA<Uint8List>());
+    });
+
+    test('F04 Windows 换歌和迟到选择后真实 TagLib 句柄可独占重开', () async {
+      final Directory workspace = await Directory.systemTemp.createTemp(
+        'lddc-open-lyrics-windows-',
+      );
+      addTearDown(() => workspace.delete(recursive: true));
+      final File first = await File(
+        'integration_test/fixtures/media/audio_sample.mp3',
+      ).copy(p.join(workspace.path, 'first.mp3'));
+      final File second = await File(
+        'integration_test/fixtures/media/audio_sample.flac',
+      ).copy(p.join(workspace.path, 'second.flac'));
+      final firstPick = PickedAudioFileHandle(
+        name: 'first.mp3',
+        path: first.path,
+      );
+      final secondPick = PickedAudioFileHandle(
+        name: 'second.flac',
+        path: second.path,
+      );
+      final latePick = PickedAudioFileHandle(
+        name: 'late.mp3',
+        path: first.path,
+      );
+
+      // 明确保留一个文件句柄作为对照，验证独占探针能识别真实占用。
+      final RandomAccessFile held = await first.open();
+      try {
+        expect(
+          _probeWindowsExclusiveRead(first.path),
+          win32.ERROR_SHARING_VIOLATION,
+        );
+      } finally {
+        await held.close();
+      }
+
+      final picker = _FakeOpenLyricsInputPicker(pickedAudioFile: firstPick);
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+        mediaGateway: createDefaultLocalMatchMediaGateway(),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+      await controller.openSongFile();
+      expect(
+        container.read(openLyricsPageControllerProvider).rawText,
+        contains('Hello LDDC'),
+      );
+
+      final delayedSelection = Completer<PickedAudioFileHandle?>();
+      picker.audioPickOperation = () => delayedSelection.future;
+      final olderOpen = controller.openSongFile();
+      try {
+        picker
+          ..audioPickOperation = null
+          ..pickedAudioFile = secondPick;
+        await controller.openSongFile();
+      } finally {
+        delayedSelection.complete(latePick);
+        await olderOpen;
+      }
+
+      final state = container.read(openLyricsPageControllerProvider);
+      expect(state.inputPath, second.path);
+      expect(state.rawText, contains('Hello LDDC'));
+      expect(state.isOpening, isFalse);
+      expect(picker.releasedAudioFiles, [firstPick, latePick]);
+      expect(_probeWindowsExclusiveRead(first.path), win32.ERROR_SUCCESS);
+      expect(_probeWindowsExclusiveRead(second.path), win32.ERROR_SUCCESS);
+    }, skip: !Platform.isWindows);
+
+    test('旧歌曲无歌词且释放未完成时，新输入不被旧提示覆盖', () async {
+      const audio = PickedAudioFileHandle(name: 'old.mp3', path: r'D:\old.mp3');
+      final releaseGate = Completer<void>();
+      final releaseStarted = Completer<void>();
+      final picker =
+          _FakeOpenLyricsInputPicker(
+              pickedAudioFile: audio,
+              pickedLyricsFile: _MemoryPickedFileHandle(
+                name: 'new.lrc',
+                bytes: _lyricsFileBytes('[00:00.00]新歌词'),
+              ),
+            )
+            ..releaseOperation = (file) {
+              releaseStarted.complete();
+              return releaseGate.future;
+            };
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+      final oldOpening = controller.openSongFile();
+      await releaseStarted.future;
+      await controller.openLyricsFile();
+      releaseGate.complete();
+      await oldOpening;
+      final state = container.read(openLyricsPageControllerProvider);
+      expect(state.inputName, 'new.lrc');
+      expect(state.notice, isNull);
+      expect(state.isOpening, isFalse);
+      expect(picker.releasedAudioFiles, [audio]);
+    });
+
+    test('读取歌曲出现编程错误也只释放一次尚未转交的音频句柄', () async {
+      const audio = PickedAudioFileHandle(name: 'bad.mp3', path: r'D:\bad.mp3');
+      final picker = _FakeOpenLyricsInputPicker(pickedAudioFile: audio);
+      final failure = StateError('read failed');
+      final media = _FakeLocalMatchMediaGateway()
+        ..readOperation = () => Future<String?>.error(failure);
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+        mediaGateway: media,
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+      await expectLater(controller.openSongFile(), throwsA(same(failure)));
+      expect(picker.releasedAudioFiles, [audio]);
+      expect(
+        container.read(openLyricsPageControllerProvider).isOpening,
+        isFalse,
+      );
+    });
+
+    test('替换旧歌曲时释放抛出 Error，新句柄仍被释放且原错误保真', () async {
+      const first = PickedAudioFileHandle(name: 'a.mp3', path: 'D:/a.mp3');
+      const second = PickedAudioFileHandle(name: 'b.mp3', path: 'D:/b.mp3');
+      final failure = StateError('受控旧句柄释放失败');
+      final picker = _FakeOpenLyricsInputPicker(
+        pickedAudioFile: first,
+        pickedLyricsFile: _MemoryPickedFileHandle(
+          name: 'next.lrc',
+          bytes: _lyricsFileBytes('[00:00.00]后续输入'),
+        ),
+      );
+      final media = _FakeLocalMatchMediaGateway()
+        ..readLyricsText = '[00:00.00]内嵌歌词';
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+        mediaGateway: media,
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+      await controller.openSongFile();
+      picker.pickedAudioFile = second;
+      picker.releaseOperation = (file) async {
+        if (identical(file, first)) throw failure;
+      };
+
+      await expectLater(controller.openSongFile(), throwsA(same(failure)));
+      expect(picker.releasedAudioFiles, [first, second]);
+      expect(
+        container.read(openLyricsPageControllerProvider).isOpening,
+        isFalse,
+      );
+      await controller.openLyricsFile();
+      expect(
+        container.read(openLyricsPageControllerProvider).inputName,
+        'next.lrc',
+      );
+      await controller.disposeSession();
+      expect(picker.releasedAudioFiles, [first, second]);
+    });
+
+    for (final failRead in [false, true]) {
+      test(failRead ? '外部歌曲迟到失败不覆盖新歌词输入' : '外部歌曲迟到成功不覆盖新歌词输入', () async {
+        final readGate = Completer<String?>();
+        final picker = _FakeOpenLyricsInputPicker(
+          pickedLyricsFile: _MemoryPickedFileHandle(
+            name: 'current.lrc',
+            bytes: _lyricsFileBytes('[00:00.00]当前歌词'),
+          ),
+        );
+        final media = _FakeLocalMatchMediaGateway()
+          ..readOperation = () => readGate.future;
+        final container = _createContainer(
+          picker: picker,
+          lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+          mediaGateway: media,
+        );
+        addTearDown(container.dispose);
+        final controller = container.read(
+          openLyricsPageControllerProvider.notifier,
+        );
+        final oldOpening = controller.openExternalSongFile('D:/old.mp3');
+        await controller.openLyricsFile();
+        if (failRead) {
+          readGate.completeError(Exception('旧请求失败'));
+        } else {
+          readGate.complete('[00:00.00]旧歌曲');
+        }
+        await oldOpening;
+        final state = container.read(openLyricsPageControllerProvider);
+        expect(state.inputName, 'current.lrc');
+        expect(state.rawText, contains('当前歌词'));
+        expect(state.notice, isNull);
+        expect(state.isOpening, isFalse);
+        expect(picker.releasedAudioFiles, isEmpty);
+      });
+    }
+
+    test('选择器迟到返回时不读取旧歌曲，销毁后仍释放句柄', () async {
+      const audio = PickedAudioFileHandle(
+        name: 'late.mp3',
+        path: r'D:\late.mp3',
+      );
+      final pickGate = Completer<PickedAudioFileHandle?>();
+      final picker = _FakeOpenLyricsInputPicker()
+        ..audioPickOperation = () => pickGate.future;
+      final media = _FakeLocalMatchMediaGateway();
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+        mediaGateway: media,
+      );
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+      final opening = controller.openSongFile();
+      container.dispose();
+      pickGate.complete(audio);
+      await opening;
+      expect(media.readCount, 0);
+      expect(picker.releasedAudioFiles, [audio]);
+    });
+
+    for (final bool failPicker in <bool>[false, true]) {
+      test(failPicker ? '旧歌曲选择器迟到失败不覆盖新歌词输入' : '旧歌曲选择器迟到取消不覆盖新歌词输入', () async {
+        final Completer<PickedAudioFileHandle?> pickGate =
+            Completer<PickedAudioFileHandle?>();
+        final _FakeOpenLyricsInputPicker picker = _FakeOpenLyricsInputPicker(
+          pickedLyricsFile: _MemoryPickedFileHandle(
+            name: 'current.lrc',
+            bytes: _lyricsFileBytes('[00:00.00]当前歌词'),
+          ),
+        )..audioPickOperation = () => pickGate.future;
+        final _FakeLocalMatchMediaGateway media = _FakeLocalMatchMediaGateway();
+        final ProviderContainer container = _createContainer(
+          picker: picker,
+          lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+          mediaGateway: media,
+        );
+        addTearDown(container.dispose);
+        final OpenLyricsPageController controller = container.read(
+          openLyricsPageControllerProvider.notifier,
+        );
+
+        final Future<void> oldOpening = controller.openSongFile();
+        await controller.openLyricsFile();
+        if (failPicker) {
+          pickGate.completeError(Exception('迟到的歌曲选择器失败'));
+        } else {
+          pickGate.complete(null);
+        }
+        await oldOpening;
+
+        final OpenLyricsPageState state = container.read(
+          openLyricsPageControllerProvider,
+        );
+        expect(state.inputName, 'current.lrc');
+        expect(state.rawText, contains('当前歌词'));
+        expect(state.notice, isNull);
+        expect(state.isOpening, isFalse);
+        expect(media.readCount, 0);
+        expect(picker.releasedAudioFiles, isEmpty);
+      });
+    }
+
+    test('旧歌词选择器迟到返回时不会读取旧文件', () async {
+      final pickGate = Completer<PickedFileHandle?>();
+      final oldFile = _MemoryPickedFileHandle(
+        name: 'old.lrc',
+        bytes: _lyricsFileBytes('[00:00.00]旧歌词'),
+      );
+      final picker = _FakeOpenLyricsInputPicker(
+        pickedLyricsFile: _MemoryPickedFileHandle(
+          name: 'current.lrc',
+          bytes: _lyricsFileBytes('[00:00.00]当前歌词'),
+        ),
+      )..lyricsPickOperation = () => pickGate.future;
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+
+      final oldOpening = controller.openLyricsFile();
+      picker.lyricsPickOperation = null;
+      await controller.openLyricsFile();
+      pickGate.complete(oldFile);
+      await oldOpening;
+
+      expect(oldFile.readCount, 0);
+      final state = container.read(openLyricsPageControllerProvider);
+      expect(state.inputName, 'current.lrc');
+      expect(state.isOpening, isFalse);
+    });
+
+    test('歌曲选择器等待期间切换到歌词，迟到句柄只释放不读取', () async {
+      const audio = PickedAudioFileHandle(
+        name: 'stale.mp3',
+        path: r'D:\stale.mp3',
+      );
+      final pickGate = Completer<PickedAudioFileHandle?>();
+      final picker = _FakeOpenLyricsInputPicker(
+        pickedLyricsFile: _MemoryPickedFileHandle(
+          name: 'current.lrc',
+          bytes: _lyricsFileBytes('[00:00.00]当前歌词'),
+        ),
+      )..audioPickOperation = () => pickGate.future;
+      final media = _FakeLocalMatchMediaGateway();
+      final container = _createContainer(
+        picker: picker,
+        lyricsApi: _FakeLyricsApi(lyrics: _buildLyrics()),
+        mediaGateway: media,
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        openLyricsPageControllerProvider.notifier,
+      );
+      final oldOpening = controller.openSongFile();
+      await controller.openLyricsFile();
+      pickGate.complete(audio);
+      await oldOpening;
+      final state = container.read(openLyricsPageControllerProvider);
+      expect(state.inputName, 'current.lrc');
+      expect(state.notice, isNull);
+      expect(media.readCount, 0);
+      expect(picker.releasedAudioFiles, [audio]);
     });
 
     test('toggleTranslation 首次添加 LDDC_ts，再次点击移除', () async {
@@ -864,7 +1214,7 @@ void main() {
 
       await _invokeShortcut(
         tester,
-        const SingleActivator(LogicalKeyboardKey.enter),
+        const SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false),
       );
       await tester.pumpAndSettle();
       expect(
@@ -872,26 +1222,22 @@ void main() {
         OpenLyricsPreviewState.converted,
       );
 
-      await _invokeShortcut(
-        tester,
-        const SingleActivator(LogicalKeyboardKey.escape),
-      );
+      // 使用真实键盘事件，裸编辑键不能清空会话。
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await tester.pumpAndSettle();
       expect(
         container.read(openLyricsPageControllerProvider).inputType,
-        isNull,
+        isNotNull,
       );
-
-      await _invokeShortcut(
-        tester,
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true),
-      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
-      expect(picker.lyricsFilePickCount, 2);
-      await _invokeShortcut(
-        tester,
-        const SingleActivator(LogicalKeyboardKey.delete),
-      );
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '确定'));
       await tester.pumpAndSettle();
       expect(
         container.read(openLyricsPageControllerProvider).inputType,
@@ -919,7 +1265,7 @@ Widget _buildTestApp(
     container: container,
     child: MaterialApp(
       locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         appBar: simulateDesktopShell ? AppBar(title: const Text('打开歌词')) : null,
@@ -933,13 +1279,13 @@ ProviderContainer _createContainer({
   required _FakeOpenLyricsInputPicker picker,
   required _FakeLyricsApi lyricsApi,
   _FakeTranslateApi? translateApi,
-  _FakeLocalMatchMediaGateway? mediaGateway,
+  LocalMatchMediaGateway? mediaGateway,
   OpenLyricsFileReader? fileReader,
 }) {
   final _FixedConfigRepository repository = _FixedConfigRepository(_config());
   final _FakeTranslateApi resolvedTranslateApi =
       translateApi ?? _FakeTranslateApi();
-  final _FakeLocalMatchMediaGateway resolvedMediaGateway =
+  final LocalMatchMediaGateway resolvedMediaGateway =
       mediaGateway ?? _FakeLocalMatchMediaGateway();
   return ProviderContainer(
     overrides: [
@@ -962,6 +1308,27 @@ ProviderContainer _createContainer({
       localMatchMediaGatewayProvider.overrideWithValue(resolvedMediaGateway),
     ],
   );
+}
+
+win32.WIN32_ERROR _probeWindowsExclusiveRead(String path) {
+  final nativePath = path.toNativeUtf16();
+  try {
+    // Windows 共享模式为零，读句柄仍存在时本次实际打开会失败。
+    final result = win32.CreateFile(
+      win32.PCWSTR(nativePath),
+      win32.GENERIC_READ,
+      win32.FILE_SHARE_NONE,
+      null,
+      win32.OPEN_EXISTING,
+      win32.FILE_ATTRIBUTE_NORMAL,
+      null,
+    );
+    if (result.value == win32.INVALID_HANDLE_VALUE) return result.error;
+    win32.CloseHandle(result.value);
+    return win32.ERROR_SUCCESS;
+  } finally {
+    calloc.free(nativePath);
+  }
 }
 
 AppConfig _config() {
@@ -1031,6 +1398,9 @@ class _FakeOpenLyricsInputPicker implements OpenLyricsInputPicker {
   String? lastSavedText;
   List<String>? lastAllowedExtensions;
   Completer<SavedTextFileResult?>? saveCompleter;
+  Future<PickedFileHandle?> Function()? lyricsPickOperation;
+  Future<PickedAudioFileHandle?> Function()? audioPickOperation;
+  Future<void> Function(PickedAudioFileHandle)? releaseOperation;
   final List<PickedAudioFileHandle> releasedAudioFiles =
       <PickedAudioFileHandle>[];
 
@@ -1039,18 +1409,21 @@ class _FakeOpenLyricsInputPicker implements OpenLyricsInputPicker {
     String? initialDirectory,
   }) async {
     audioFilePickCount += 1;
+    if (audioPickOperation != null) return audioPickOperation!();
     return pickedAudioFile;
   }
 
   @override
   Future<PickedFileHandle?> pickLyricsFile({String? initialDirectory}) async {
     lyricsFilePickCount += 1;
+    if (lyricsPickOperation != null) return lyricsPickOperation!();
     return pickedLyricsFile;
   }
 
   @override
   Future<void> releaseAudioFile(PickedAudioFileHandle file) async {
     releasedAudioFiles.add(file);
+    await releaseOperation?.call(file);
   }
 
   @override
@@ -1103,9 +1476,13 @@ class _MemoryPickedFileHandle extends PickedFileHandle {
   });
 
   final Uint8List bytes;
+  int readCount = 0;
 
   @override
-  Future<Uint8List> readAsBytes() async => bytes;
+  Future<Uint8List> readAsBytes() async {
+    readCount += 1;
+    return bytes;
+  }
 }
 
 class _FakeLyricsApi implements LyricsClient {
@@ -1128,12 +1505,18 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('OpenLyrics 测试场景不支持读取歌单');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('OpenLyrics 测试场景不支持候选歌词列表');
   }
 
@@ -1141,12 +1524,18 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     throw UnsupportedError('OpenLyrics 测试场景不支持云端歌词解析');
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     lastPath = path;
     lastData = data;
     final Completer<Lyrics>? currentCompleter = completer;
@@ -1188,6 +1577,8 @@ class _FakeTranslateApi implements TranslationClient {
 
 class _FakeLocalMatchMediaGateway implements LocalMatchMediaGateway {
   String? readLyricsText;
+  Future<String?> Function()? readOperation;
+  int readCount = 0;
   String? lastWrittenSongPath;
   String? lastWrittenLyricsText;
   Completer<void>? writeCompleter;
@@ -1202,6 +1593,8 @@ class _FakeLocalMatchMediaGateway implements LocalMatchMediaGateway {
     int? fileDescriptor,
     String? fileDescriptorNameHint,
   }) async {
+    readCount += 1;
+    if (readOperation != null) return readOperation!();
     return readLyricsText;
   }
 

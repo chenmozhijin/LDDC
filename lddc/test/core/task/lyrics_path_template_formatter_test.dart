@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
-import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -26,32 +25,32 @@ void main() {
         album: 'Al:bum',
       );
 
-      final String searchPath = SearchPathFormatter.buildSavePath(
+      final String searchPath = LyricsSavePlanner.planSearch(
         folder: saveRoot,
-        fileNameFormat: '%<artist> - %<title> (%<id>) [%<langs>].lrc',
+        fileNameFormat: '%<artist> - %<title> (%<id>) [%<langs>]',
         songInfo: info,
         lyricLangs: const <String>['orig', 'ts'],
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+      ).displayPath;
+      final LyricsSavePlan resolution = LyricsSavePlanner.planLocalMatch(
+        directoryMode: LocalMatchSaveMode.specify,
+        fileNameMode: LocalMatchFileNameMode.formatByLyrics,
+        localInfo: info,
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+        fileNameFormat: '%<artist> - %<title> (%<id>) [%<langs>]',
+        lyricLangs: const <String>['orig', 'ts'],
+        saveRootPath: saveRoot,
+        lyricsInfo: info,
+        allowLyricsPlaceholder: false,
+        songRootPath: null,
       );
-      final LocalMatchSavePathResolution resolution =
-          LocalMatchSavePathResolver.resolve(
-            saveMode: LocalMatchSaveMode.specify,
-            fileNameMode: LocalMatchFileNameMode.formatByLyrics,
-            localInfo: info,
-            lyricsFormat: LyricsFormat.lineByLineLrc,
-            fileNameFormat: '%<artist> - %<title> (%<id>) [%<langs>]',
-            langs: const <String>['orig', 'ts'],
-            saveRootPath: saveRoot,
-            cloudInfo: info,
-            allowPlaceholder: false,
-            songRootPath: null,
-          );
 
       expect(
         searchPath,
         p.join(saveRoot, 'Ar／tist／Second - Ti／tle：01 (12：3) [orig-ts].lrc'),
       );
-      expect(resolution, isA<LocalMatchSavePathResolved>());
-      expect((resolution as LocalMatchSavePathResolved).path, searchPath);
+      expect(resolution.isSuccess, isTrue);
+      expect(resolution.target!.displayPath, searchPath);
     });
 
     test('缺失 id 时 search 与 local match 都会移除占位块', () {
@@ -62,33 +61,30 @@ void main() {
         artist: SongArtist(<String>['Singer']),
       );
 
-      final String searchPath = SearchPathFormatter.buildSavePath(
+      final String searchPath = LyricsSavePlanner.planSearch(
         folder: 'lyrics',
-        fileNameFormat: '%<title> (%<id>).lrc',
+        fileNameFormat: '%<title> (%<id>)',
         songInfo: info,
         lyricLangs: const <String>['orig'],
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+      ).displayPath;
+      final LyricsSavePlan resolution = LyricsSavePlanner.planLocalMatch(
+        directoryMode: LocalMatchSaveMode.specify,
+        fileNameMode: LocalMatchFileNameMode.formatByLyrics,
+        localInfo: info,
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+        fileNameFormat: '%<title> (%<id>)',
+        lyricLangs: const <String>['orig'],
+        saveRootPath: 'lyrics',
+        lyricsInfo: info,
+        allowLyricsPlaceholder: false,
+        songRootPath: null,
       );
-      final LocalMatchSavePathResolution resolution =
-          LocalMatchSavePathResolver.resolve(
-            saveMode: LocalMatchSaveMode.specify,
-            fileNameMode: LocalMatchFileNameMode.formatByLyrics,
-            localInfo: info,
-            lyricsFormat: LyricsFormat.lineByLineLrc,
-            fileNameFormat: '%<title> (%<id>)',
-            langs: const <String>['orig'],
-            saveRootPath: 'lyrics',
-            cloudInfo: info,
-            allowPlaceholder: false,
-            songRootPath: null,
-          );
 
       expect(p.basename(searchPath), 'OnlyTitle.lrc');
       expect(searchPath, isNot(contains('%<id>')));
-      expect(resolution, isA<LocalMatchSavePathResolved>());
-      expect(
-        p.basename((resolution as LocalMatchSavePathResolved).path),
-        'OnlyTitle.lrc',
-      );
+      expect(resolution.isSuccess, isTrue);
+      expect(resolution.target!.fileName, 'OnlyTitle.lrc');
     });
 
     test('sanitizePath 会保留 Windows 盘符并转义非法字符', () {

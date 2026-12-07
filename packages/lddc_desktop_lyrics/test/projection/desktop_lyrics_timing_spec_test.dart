@@ -58,6 +58,50 @@ void main() {
       );
     });
 
+    test('并行轨道在全曲长空白时按 Python 版规则于十秒后消失', () {
+      final List<(int, LyricsLine)> entries = <(int, LyricsLine)>[
+        (0, _line(0, 1000, 'first')),
+        (1, _line(30000, 31000, 'second')),
+      ];
+      final DesktopLyricsSlotWindow<(int, LyricsLine)> slot = _resolve(
+        entries,
+        20000,
+      )!;
+
+      expect(slot.focusKind, DesktopLyricsSlotFocusKind.next);
+      expect(
+        computeDesktopLyricsSlotOpacity(
+          slotWindow: slot,
+          currentTimeMs: 20000,
+          track: 1,
+        ),
+        0,
+      );
+      expect(resolveDesktopLyricsTransitionStartMs(slot, track: 1), 20000);
+      expect(resolveDesktopLyricsTransitionEndMs(slot, track: 1), 30000);
+    });
+
+    test('主轨道在长空白处仍按整段间隔渐变', () {
+      final List<(int, LyricsLine)> entries = <(int, LyricsLine)>[
+        (0, _line(0, 1000, 'first')),
+        (1, _line(30000, 31000, 'second')),
+      ];
+      final DesktopLyricsSlotWindow<(int, LyricsLine)> slot = _resolve(
+        entries,
+        20000,
+      )!;
+
+      expect(
+        computeDesktopLyricsSlotOpacity(
+          slotWindow: slot,
+          currentTimeMs: 20000,
+          track: 0,
+        ),
+        closeTo(80 / 255, 0.001),
+      );
+      expect(resolveDesktopLyricsTransitionStartMs(slot, track: 0), 15500);
+    });
+
     test('翻译行通过原文 slot index 跟随当前行，不受自身文本时间缺失影响', () {
       final LyricsLine orig = _line(1000, 2000, '君の名は');
       final LyricsLine translation = LyricsLine(

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart' hide AsyncError;
+import 'package:flutter_riverpod/flutter_riverpod.dart'
+    hide AsyncError, AsyncLoading;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/app/bootstrap/app_providers.dart';
 import 'package:lddc/src/app/bootstrap/app_runtime_providers.dart';
@@ -13,10 +14,93 @@ import 'package:lddc/src/core/config/config.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/features/search/application/search_workflow_host_mapper.dart';
 import 'package:lddc/src/features/search/application/search_workflow_providers.dart';
-import 'package:lddc/src/infra/storage/file_lyrics_save_persistence.dart';
 import 'package:lddc/src/platform/drag_drop/drag_drop_port.dart';
 
 void main() {
+  test('F24撤权取消搜索批量请求，等待用例收尾再释放授权', () async {
+    final operations = AndroidSafTreeOperations();
+    addTearDown(operations.close);
+    const uri = 'content://provider/tree/Lyrics';
+    final api = _FakeLyricsApi();
+    final list = SongListInfo(
+      source: Source.qm,
+      type: SongListType.songlist,
+      id: 'f24-list',
+      title: 'List',
+      imgUrl: '',
+      songCount: 1,
+      publishTimeS: 0,
+      author: 'Tester',
+    );
+    api.setSearchResult(
+      source: Source.qm,
+      keyword: 'f24',
+      searchType: SearchType.songlist,
+      page: 1,
+      result: _searchResult(
+        items: [list],
+        source: Source.qm,
+        keyword: 'f24',
+        searchType: SearchType.songlist,
+        page: 1,
+        start: 0,
+        total: 1,
+      ),
+    );
+    api.songlistById[list.id] = APIResultList<SongInfo>(
+      [_song(id: 'f24', title: 'Song')],
+      info: list,
+      ranges: {Source.qm: const SourceRange(start: 0, end: 0, total: 1)},
+    );
+    final started = Completer<void>();
+    final cleanup = Completer<void>();
+    SearchBatchSaveCancellationToken? token;
+    final useCase = _FakeAndroidSafBatchSaveUseCase(
+      beforeResult: (value) async {
+        token = value;
+        started.complete();
+        await cleanup.future;
+      },
+    );
+    final container = _createContainer(
+      config: _buildConfig(searchSources: ['QM']),
+      lyricsApi: api,
+      androidSafBatchSaveUseCase: useCase,
+      treeOperations: operations,
+      androidSafTreePort: _FakeAndroidSafTreePort(
+        pickedTree: const AndroidSafTreeToken(uri: uri),
+      ),
+      capability: _androidCapability(),
+    );
+    addTearDown(container.dispose);
+    addTearDown(() {
+      if (!cleanup.isCompleted) cleanup.complete();
+    });
+    final controller = container.read(searchWorkflowControllerInstanceProvider);
+    controller.updateSearchType(SearchType.songlist);
+    controller.setKeyword('f24');
+    await controller.search();
+    await controller.openResult(0);
+    final saving = controller.saveCurrentListLyrics();
+    await started.future;
+    var released = false;
+    final revoke = operations.revoke(
+      treeUri: uri,
+      release: () async {
+        expect(controller.state.isBatchSaving, isFalse);
+        released = true;
+      },
+    );
+    expect(token?.requestToken.isCancelled, isTrue);
+    expect(released, isFalse);
+    expect(operations.activeCount, 1);
+    cleanup.complete();
+    await saving;
+    await revoke;
+    expect(released, isTrue);
+    expect(operations.activeCount, 0);
+    expect(controller.state.notice?.code, SearchNoticeCode.batchSaveCancelled);
+  });
   group('SearchWorkflowController', () {
     test('applyExternalPreset 会更新关键词、语言、偏移并应用外部歌词预览', () async {
       final ProviderContainer container = _createContainer();
@@ -85,6 +169,88 @@ void main() {
       expect(api.searchCalls.single.keyword, 'preset-search');
       expect(api.searchCalls.single.type, SearchType.song);
       expect(state.currentPathResult?.length, 1);
+    });
+
+    test('编辑关键词时继续自动获取，结果不覆盖输入', () async {
+      const song = SongInfo(source: Source.local, title: 'Original');
+      final gate = Completer<void>();
+      final useCase = _FakeAutoFetchUseCase(
+        gate: gate.future,
+        result: AutoFetchResult(
+          lyrics: _lyricsForSong(song, text: '迟到歌词'),
+          matchedSongInfo: song,
+          score: 95,
+        ),
+      );
+      final container = _createContainer(autoFetchUseCase: useCase);
+      addTearDown(container.dispose);
+      final controller = container.read(
+        searchWorkflowControllerInstanceProvider,
+      );
+      final fetch = controller.autoFetchFromSongInfo(song);
+      final token = useCase.lastRequest!.cancellationToken!;
+      controller.setKeyword('New');
+      expect(token.isCancelled, isFalse);
+      expect(controller.state.previewPhase, SearchPreviewPhase.loading);
+      expect(
+        controller.state.tableState,
+        isA<AsyncLoading<List<SourceAware>>>(),
+      );
+      gate.complete();
+      await fetch;
+      expect(controller.state.keyword, 'New');
+      expect(controller.state.currentLyrics, isNotNull);
+      expect(controller.state.previewPhase, SearchPreviewPhase.ready);
+    });
+
+    test('编辑关键词后提交新搜索会取消自动获取并忽略迟到歌词', () async {
+      const song = SongInfo(source: Source.local, title: 'Original');
+      final gate = Completer<void>();
+      final useCase = _FakeAutoFetchUseCase(
+        gate: gate.future,
+        result: AutoFetchResult(
+          lyrics: _lyricsForSong(song, text: '迟到歌词'),
+          matchedSongInfo: song,
+          score: 95,
+        ),
+      );
+      final api = _FakeLyricsApi()
+        ..setSearchResult(
+          source: Source.qm,
+          keyword: 'New',
+          searchType: SearchType.song,
+          page: 1,
+          result: _searchResult(
+            items: <SourceAware>[_song(id: 'new', title: 'New')],
+            source: Source.qm,
+            keyword: 'New',
+            searchType: SearchType.song,
+            page: 1,
+            start: 0,
+            total: 1,
+          ),
+        );
+      final container = _createContainer(
+        config: _buildConfig(searchSources: <String>['QM']),
+        autoFetchUseCase: useCase,
+        lyricsApi: api,
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        searchWorkflowControllerInstanceProvider,
+      );
+      final fetch = controller.autoFetchFromSongInfo(song);
+      final token = useCase.lastRequest!.cancellationToken!;
+      controller.setKeyword('New');
+      expect(token.isCancelled, isFalse);
+      await controller.search();
+      expect(token.isCancelled, isTrue);
+      gate.complete();
+      await fetch;
+      expect(api.searchCalls.single.keyword, 'New');
+      expect(controller.state.keyword, 'New');
+      expect(controller.state.currentPathResult?.single, isA<SongInfo>());
+      expect(controller.state.currentLyrics, isNull);
     });
 
     test('autoFetchFromSongInfo 会进入自动获取并联动刷新候选与预览', () async {
@@ -2115,6 +2281,7 @@ ProviderContainer _createContainer({
   SearchBatchSaveLyricsUseCase? batchSaveUseCase,
   SearchAndroidSafBatchSaveLyricsUseCase? androidSafBatchSaveUseCase,
   AndroidSafTreePort? androidSafTreePort,
+  AndroidSafTreeOperations? treeOperations,
   LocalMatchMediaGateway? mediaGateway,
   AppCapability? capability,
   AutoFetchUseCase? autoFetchUseCase,
@@ -2151,6 +2318,8 @@ ProviderContainer _createContainer({
       appCapabilityProvider.overrideWith((ref) => resolvedCapability),
       searchWorkflowDependenciesProvider.overrideWithValue(
         SearchWorkflowDependencies(
+          androidSafTreeOperations:
+              treeOperations ?? AndroidSafTreeOperations(),
           optionsResolver: () => repository.current.toSearchWorkflowOptions(),
           capabilities: resolvedCapability.toSearchWorkflowCapabilities(),
           lyricsApi: resolvedLyricsApi,
@@ -2450,7 +2619,10 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     final APIResultList<SongInfo>? result = songlistById[songListInfo.id];
     if (result == null) {
       throw StateError('未配置 songlist 结果: ${songListInfo.id}');
@@ -2459,7 +2631,10 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('SearchWorkflowController 测试场景不支持候选歌词列表');
   }
 
@@ -2467,6 +2642,7 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     final Completer<LyricsResolveResult>? completer =
         _resolveCompleters[songInfo.id ?? ''];
@@ -2481,7 +2657,12 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     final String key = switch (info) {
       SongInfo value => value.id ?? '',
       LyricInfo value => value.id ?? value.songInfo.id ?? '',
@@ -2745,7 +2926,7 @@ class _ControlledBatchSaveUseCase extends SearchBatchSaveLyricsUseCase {
 
 class _FakeAndroidSafBatchSaveUseCase
     extends SearchAndroidSafBatchSaveLyricsUseCase {
-  _FakeAndroidSafBatchSaveUseCase()
+  _FakeAndroidSafBatchSaveUseCase({this.beforeResult})
     : super(
         lyricsApi: _NoopLyricsApi(),
         persistenceFactory: _fakePersistenceFactory,
@@ -2753,6 +2934,7 @@ class _FakeAndroidSafBatchSaveUseCase
 
   int callCount = 0;
   String? lastTreeUri;
+  final Future<void> Function(SearchBatchSaveCancellationToken?)? beforeResult;
 
   @override
   Future<SearchBatchSaveResult> execute({
@@ -2766,6 +2948,17 @@ class _FakeAndroidSafBatchSaveUseCase
   }) async {
     callCount += 1;
     lastTreeUri = treeUri;
+    await beforeResult?.call(cancellationToken);
+    if (cancellationToken?.isCancelled ?? false) {
+      return SearchBatchSaveResult(
+        total: songs.length,
+        savedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        cancelled: true,
+        entries: const [],
+      );
+    }
     onProgress?.call(
       SearchBatchSaveProgress(
         current: 1,
@@ -2795,8 +2988,8 @@ class _FakeAndroidSafBatchSaveUseCase
   }
 }
 
-LyricsSavePersistencePort _fakePersistenceFactory(String target) {
-  return FileLyricsSavePersistence(folder: target);
+LyricsSavePersistencePort _fakePersistenceFactory() {
+  return const FileLyricsSavePersistence();
 }
 
 class _FakeAndroidSafTreePort implements AndroidSafTreePort {
@@ -2807,16 +3000,10 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   final List<String> persistedUris = <String>[];
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    return AndroidSafTreePage(
-      entries: const <AndroidSafTreeEntry>[],
-      nextOffset: null,
-    );
-  }
+    int chunkSize = 128,
+  }) => const Stream<List<AndroidSafTreeEntry>>.empty();
 
   @override
   Future<List<AndroidSafPersistedTree>> listPersistedTrees() async {
@@ -2832,6 +3019,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
     }
     return result;
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {
@@ -2909,15 +3099,17 @@ class _FakeLocalMatchMediaGateway implements LocalMatchMediaGateway {
 }
 
 class _FakeAutoFetchUseCase extends AutoFetchUseCase {
-  _FakeAutoFetchUseCase({required this.result})
+  _FakeAutoFetchUseCase({required this.result, this.gate})
     : super(gateway: _NoopAutoFetchGateway());
 
   final AutoFetchResult result;
+  final Future<void>? gate;
   AutoFetchRequest? lastRequest;
 
   @override
   Future<AutoFetchResult> execute(AutoFetchRequest request) async {
     lastRequest = request;
+    await gate;
     return result;
   }
 }
@@ -2951,12 +3143,18 @@ class _NoopLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('测试场景不支持读取歌单');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('测试场景不支持候选歌词列表');
   }
 
@@ -2964,12 +3162,18 @@ class _NoopLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     throw UnsupportedError('测试场景不支持歌词解析');
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('测试场景不支持读取歌词');
   }
 }

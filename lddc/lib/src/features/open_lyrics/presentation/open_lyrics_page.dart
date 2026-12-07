@@ -1,5 +1,5 @@
 import 'package:collection/collection.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -23,6 +23,7 @@ class OpenLyricsPage extends ConsumerStatefulWidget {
 }
 
 class _OpenLyricsPageState extends ConsumerState<OpenLyricsPage> {
+  bool _clearConfirmationOpen = false;
   static const double _adaptiveWorkspaceWidth = 720;
   static const double _adaptiveWorkspaceHeight = 640;
   static const double _scrollingPreviewHeight = 320;
@@ -112,16 +113,22 @@ class _OpenLyricsPageState extends ConsumerState<OpenLyricsPage> {
               ): () {
                 controller.openLyricsFile();
               },
-              const SingleActivator(LogicalKeyboardKey.enter): () {
+              const SingleActivator(
+                LogicalKeyboardKey.enter,
+                includeRepeats: false,
+              ): () {
                 if (state.currentLyrics == null) {
                   controller.convert();
                 }
               },
-              const SingleActivator(LogicalKeyboardKey.escape): () {
-                controller.disposeSession();
-              },
-              const SingleActivator(LogicalKeyboardKey.delete): () {
-                controller.disposeSession();
+              // 清会话是破坏性页面动作，不能让裸Escape/Delete或长按直接丢失内容。
+              const SingleActivator(
+                LogicalKeyboardKey.delete,
+                control: true,
+                shift: true,
+                includeRepeats: false,
+              ): () {
+                _confirmDisposeSession(controller);
               },
             },
             child: page,
@@ -140,6 +147,45 @@ class _OpenLyricsPageState extends ConsumerState<OpenLyricsPage> {
           context.l10n.commonDropFailed('$error'),
       child: withShortcuts,
     );
+  }
+
+  Future<void> _confirmDisposeSession(
+    OpenLyricsPageController controller,
+  ) async {
+    if (_clearConfirmationOpen) return;
+    final snapshot = ref.read(openLyricsPageControllerProvider);
+    if (!snapshot.hasPreview && !snapshot.isOpening) {
+      await controller.disposeSession();
+      return;
+    }
+    _clearConfirmationOpen = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(context.l10n.openLyricsClearSessionTitle),
+          content: Text(context.l10n.openLyricsClearSessionMessage),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(context.l10n.actionCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(context.l10n.actionConfirm),
+            ),
+          ],
+        ),
+      );
+      // 对话框期间输入可能已被外部拖放更新，不能用旧确认清除新会话。
+      if (confirmed == true &&
+          mounted &&
+          identical(ref.read(openLyricsPageControllerProvider), snapshot)) {
+        await controller.disposeSession();
+      }
+    } finally {
+      _clearConfirmationOpen = false;
+    }
   }
 
   void _showNotice(BuildContext context, OpenLyricsNotice notice) {

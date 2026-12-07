@@ -65,14 +65,23 @@ void main() {
 
     runtime.replaceAll(const <_Item>[]);
 
-    expect(() => binding.itemListenable.addListener(() {}), throwsFlutterError);
+    // Flutter 3.50 的通知器来自 listen 包，销毁后使用会抛 StateError。
+    // 同时检查错误信息，仍然验证三个通知器已释放，而非接受任意失败。
+    final Matcher disposedNotifier = throwsA(
+      isA<StateError>().having(
+        (StateError error) => error.message,
+        'message',
+        contains('used after being disposed'),
+      ),
+    );
+    expect(() => binding.itemListenable.addListener(() {}), disposedNotifier);
     expect(
       () => binding.selectedListenable.addListener(() {}),
-      throwsFlutterError,
+      disposedNotifier,
     );
     expect(
       () => binding.focusedListenable.addListener(() {}),
-      throwsFlutterError,
+      disposedNotifier,
     );
   });
 

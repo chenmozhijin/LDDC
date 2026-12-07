@@ -15,6 +15,7 @@ class BatchConvertDependencies {
     required this.useCase,
     required this.androidLyricsScanUseCase,
     required this.fileIo,
+    required this.androidSafTreeOperations,
     required this.pathOpener,
     required this.dragDropPort,
     required this.openInOpenLyrics,
@@ -37,6 +38,7 @@ class BatchConvertDependencies {
   /// 必须与 [useCase] 使用同一份实现：安卓端 SAF 目标的"是否已存在"只能由
   /// SAF IO 枚举授权树得出，本地 IO 会直接抛 UnsupportedError。
   final BatchConvertFileIo fileIo;
+  final AndroidSafTreeOperations androidSafTreeOperations;
   final AppPathOpener pathOpener;
   final DragDropPort dragDropPort;
   final Future<void> Function(String lyricsPath) openInOpenLyrics;

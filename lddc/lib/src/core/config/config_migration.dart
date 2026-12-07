@@ -1,5 +1,4 @@
 import 'config_defaults.dart';
-import 'config_legacy_keys.dart';
 
 /// 配置版本号字段名。
 const String configSchemaVersionKey = 'schemaVersion';
@@ -112,7 +111,7 @@ class ConfigMigrator {
 }
 
 /// `v0 -> v1` 迁移：
-/// - Python版配置键重映射到 Flutter 点分 key
+/// - 外部键重映射由存储 codec 唯一负责
 /// - 补齐 `schemaVersion`
 /// - 同时存在新旧 key 时优先保留新 key
 class _V0ToV1ConfigMigration implements ConfigMigrationStep {
@@ -125,14 +124,6 @@ class _V0ToV1ConfigMigration implements ConfigMigrationStep {
   @override
   Map<String, Object?> migrate(Map<String, Object?> input) {
     final Map<String, Object?> migrated = Map<String, Object?>.from(input);
-    for (final MapEntry<String, String> entry
-        in LegacyConfigKeyMap.legacyToCurrent.entries) {
-      if (!migrated.containsKey(entry.value) &&
-          migrated.containsKey(entry.key)) {
-        migrated[entry.value] = migrated[entry.key];
-      }
-      migrated.remove(entry.key);
-    }
     migrated[configSchemaVersionKey] = toVersion;
     return migrated;
   }

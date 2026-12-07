@@ -121,16 +121,6 @@ abstract final class AppLogRuntime {
     _minimumLevel = level;
   }
 
-  static void updateContext({
-    required String role,
-    int? instanceId,
-    int? panelId,
-  }) {
-    _role = role;
-    _instanceId = instanceId;
-    _panelId = panelId;
-  }
-
   static void log({
     required String scope,
     required AppLogLevel level,

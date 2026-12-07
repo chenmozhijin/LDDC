@@ -28,6 +28,21 @@ class DesktopRemoteLyricsSavedFollowUp extends DesktopPendingEffectFollowUp {
   final int lyricsRevision;
 }
 
+enum DesktopPersistenceFailureKind { remoteLyricsSave, libraryLinkWriteback }
+
+/// 保存副作用失败后的终态反馈，不生成对应的成功后续动作。
+class DesktopPersistenceFailedFollowUp extends DesktopPendingEffectFollowUp {
+  const DesktopPersistenceFailedFollowUp({
+    required this.instanceId,
+    required this.lyricsRevision,
+    required this.kind,
+  });
+
+  final int instanceId;
+  final int lyricsRevision;
+  final DesktopPersistenceFailureKind kind;
+}
+
 /// 关联库查询 / 本地歌词加载完成后的后续动作。
 class DesktopLibraryLinkResolvedFollowUp extends DesktopPendingEffectFollowUp {
   const DesktopLibraryLinkResolvedFollowUp({
@@ -86,29 +101,22 @@ class DesktopPendingEffectExecutionResult {
   const DesktopPendingEffectExecutionResult({
     required this.instanceId,
     this.followUps = const <DesktopPendingEffectFollowUp>[],
-    this.unhandledEffects = const <DesktopSessionEffect>[],
   });
 
   final int instanceId;
   final List<DesktopPendingEffectFollowUp> followUps;
-  final List<DesktopSessionEffect> unhandledEffects;
 }
 
 /// 执行桌面主机待处理的 IO effect。
 ///
-/// 当前只接两类已进入主线的持久化动作：
-/// - 远端歌词另存为 JSON；
-/// - 关联库写回；
-/// 其他 effect 透传给上层协调器处理，executor 不吞掉未知动作，便于调用方保留
-/// 明确的重试、降级或日志策略。
+/// 执行查询和持久化动作。选择器刷新与 Panel 同步由 coordinator 的窗口通道执行。
 final class DesktopPendingEffectExecutor {
   DesktopPendingEffectExecutor({
     required LibraryLinkRepository libraryLinkRepository,
     required DesktopLinkedLyricsLoader loadLinkedLyrics,
     required DesktopAutoFetchRunner runAutoFetch,
     DesktopAutoSaveDirectoryResolver? resolveAutoSaveDirectory,
-    LyricsSavePersistencePort Function(String folder)?
-    fileSavePersistenceFactory,
+    LyricsSavePersistencePort Function()? fileSavePersistenceFactory,
   }) : _libraryLinkRepository = libraryLinkRepository,
        _loadLinkedLyrics = loadLinkedLyrics,
        _runAutoFetch = runAutoFetch,
@@ -121,9 +129,9 @@ final class DesktopPendingEffectExecutor {
   final DesktopLinkedLyricsLoader _loadLinkedLyrics;
   final DesktopAutoFetchRunner _runAutoFetch;
   final DesktopAutoSaveDirectoryResolver _resolveAutoSaveDirectory;
-  final LyricsSavePersistencePort Function(String folder)
-  _fileSavePersistenceFactory;
+  final LyricsSavePersistencePort Function() _fileSavePersistenceFactory;
   final Map<(int, String), int> _taskGenerations = <(int, String), int>{};
+  final Map<int, RequestCancellationToken> _autoFetchTokens = {};
   bool _disposed = false;
 
   static final RegExp _instrumentalTitlePattern = RegExp(
@@ -139,21 +147,32 @@ final class DesktopPendingEffectExecutor {
     }
     final List<DesktopPendingEffectFollowUp> followUps =
         <DesktopPendingEffectFollowUp>[];
-    final List<DesktopSessionEffect> unhandledEffects =
-        <DesktopSessionEffect>[];
 
     for (final DesktopSessionEffect effect in batch.effects) {
       switch (effect) {
         case DesktopClearTaskEffect():
-          _incrementTaskGeneration(batch.instanceId, effect.taskKey);
+          if (effect.taskKey == _autoFetchTaskKey) {
+            _cancelAutoFetch(batch.instanceId);
+          } else {
+            _incrementTaskGeneration(batch.instanceId, effect.taskKey);
+          }
           break;
         case DesktopQueryLibraryLinkEffect():
+          LibraryLinkItem? linked;
+          try {
+            linked = await _libraryLinkRepository.query(effect.song);
+          } catch (error, stackTrace) {
+            // 关联库故障不截断切歌流程；无关联结果让 reducer 继续正常的搜索降级。
+            _pendingEffectLogger.warning(
+              'query library link failed instance=${batch.instanceId} error=$error stack=$stackTrace',
+            );
+          }
           followUps.add(
             DesktopLibraryLinkResolvedFollowUp(
               instanceId: batch.instanceId,
               song: effect.song,
               selectionRevision: effect.selectionRevision,
-              libraryLink: await _libraryLinkRepository.query(effect.song),
+              libraryLink: linked,
             ),
           );
           break;
@@ -202,24 +221,48 @@ final class DesktopPendingEffectExecutor {
               'save remote lyrics failed instance=${batch.instanceId}'
               ' error=$error stack=$stackTrace',
             );
+            // 保存失败以当前歌词版本返回明确终态，协调器可反馈用户并忽略迟到旧任务。
+            followUps.add(
+              DesktopPersistenceFailedFollowUp(
+                instanceId: batch.instanceId,
+                lyricsRevision: effect.lyricsRevision,
+                kind: DesktopPersistenceFailureKind.remoteLyricsSave,
+              ),
+            );
           }
           break;
         case DesktopPersistLibraryLinkEffect():
-          await _persistLibraryLink(effect);
+          try {
+            await _persistLibraryLink(effect);
+          } on Exception catch (error, stackTrace) {
+            _pendingEffectLogger.warning(
+              'persist library link failed instance=${batch.instanceId}'
+              ' error=$error stack=$stackTrace',
+            );
+            // 关联写回失败不丢弃同批后续独立 effect，也不伪造写回成功。
+            followUps.add(
+              DesktopPersistenceFailedFollowUp(
+                instanceId: batch.instanceId,
+                lyricsRevision: effect.lyricsRevision,
+                kind: DesktopPersistenceFailureKind.libraryLinkWriteback,
+              ),
+            );
+          }
           break;
-        default:
-          unhandledEffects.add(effect);
+        case DesktopRefreshSelectorEffect():
+        case DesktopSyncPanelsEffect():
+          break;
       }
     }
 
     return DesktopPendingEffectExecutionResult(
       instanceId: batch.instanceId,
       followUps: followUps,
-      unhandledEffects: unhandledEffects,
     );
   }
 
   void clearInstance(int instanceId) {
+    _cancelAutoFetch(instanceId);
     _taskGenerations.removeWhere(
       ((int, String) key, _) => key.$1 == instanceId,
     );
@@ -230,7 +273,16 @@ final class DesktopPendingEffectExecutor {
       return;
     }
     _disposed = true;
+    for (final instanceId in _autoFetchTokens.keys.toList()) {
+      _cancelAutoFetch(instanceId);
+    }
     _taskGenerations.clear();
+  }
+
+  void _cancelAutoFetch(int instanceId) {
+    final token = _autoFetchTokens.remove(instanceId);
+    token?.cancel();
+    token?.dispose();
   }
 
   Future<void> _persistLibraryLink(DesktopPersistLibraryLinkEffect effect) {
@@ -271,20 +323,24 @@ final class DesktopPendingEffectExecutor {
     required AutoFetchRequest request,
     required int selectionRevision,
   }) async {
-    // 每次启动都占用新代际，使同一实例后发的自动获取天然覆盖先发任务。
-    // generation 从 1 开始后，clearInstance 删除键得到的默认值 0 也能可靠
-    // 使仍在等待网络响应的首次任务失效。
-    final int generation = _incrementTaskGeneration(
-      instanceId,
-      _autoFetchTaskKey,
-    );
+    // 新任务、切歌清理和实例移除都取消旧令牌。旧请求晚返回时也不能发布结果。
+    if (_disposed) return null;
+    _cancelAutoFetch(instanceId);
+    final token = RequestCancellationToken(parent: request.cancellationToken);
+    _autoFetchTokens[instanceId] = token;
     try {
-      final AutoFetchResult result = await _runAutoFetch(request);
-      if (!_isTaskGenerationCurrent(
-        instanceId: instanceId,
-        taskKey: _autoFetchTaskKey,
-        generation: generation,
-      )) {
+      token.throwIfCancelled();
+      final AutoFetchResult result = await _runAutoFetch(
+        AutoFetchRequest(
+          info: request.info,
+          minScore: request.minScore,
+          sources: request.sources,
+          includeSearchResults: request.includeSearchResults,
+          timeout: request.timeout,
+          cancellationToken: token,
+        ),
+      );
+      if (token.isCancelled) {
         return null;
       }
       return DesktopAutoFetchResolvedFollowUp(
@@ -294,11 +350,7 @@ final class DesktopPendingEffectExecutor {
         result: result,
       );
     } on Exception catch (error) {
-      if (!_isTaskGenerationCurrent(
-        instanceId: instanceId,
-        taskKey: _autoFetchTaskKey,
-        generation: generation,
-      )) {
+      if (token.isCancelled) {
         return null;
       }
       return DesktopAutoFetchResolvedFollowUp(
@@ -310,6 +362,12 @@ final class DesktopPendingEffectExecutor {
           request.info.title ?? '',
         ),
       );
+    } finally {
+      token.cancel();
+      token.dispose();
+      if (identical(_autoFetchTokens[instanceId], token)) {
+        _autoFetchTokens.remove(instanceId);
+      }
     }
   }
 
@@ -337,16 +395,23 @@ final class DesktopPendingEffectExecutor {
   Future<String> _saveRemoteLyrics(DesktopSaveRemoteLyricsEffect effect) async {
     final Directory autoSaveDir = await _resolveAutoSaveDirectory();
     await autoSaveDir.create(recursive: true);
-    final LyricsSavePersistencePort persistence = _fileSavePersistenceFactory(
-      autoSaveDir.path,
-    );
+    final LyricsSavePersistencePort persistence = _fileSavePersistenceFactory();
     final LyricsSaveOutcome outcome = await persistence.saveText(
-      request: LyricsSaveRequest(
+      target: LyricsSavePlanner.planSearch(
+        folder: autoSaveDir.path,
         songInfo: effect.lyrics.songInfo,
-        lyricLangs: effect.lyrics.data.keys.toList(growable: false),
+        lyricLangs: <String>[
+          // 保存的 JSON 仍包括 ytlrc，文件名使用对外的译文语言键。
+          for (final String key in effect.lyrics.data.keys)
+            if (key != LyricsLanguageRegistry.neteaseYrcTranslation) key,
+          if (!effect.lyrics.data.containsKey('ts') &&
+              LyricsLanguageRegistry.resolveDataKey(effect.lyrics, 'ts') ==
+                  LyricsLanguageRegistry.neteaseYrcTranslation)
+            'ts',
+        ],
         lyricsFormat: LyricsFormat.json,
         fileNameFormat: _normalizeFileNameFormat(effect.suggestedFileName),
-      ),
+      ).target!,
       text: convert2(lyrics: effect.lyrics, lyricsFormat: LyricsFormat.json),
     );
     return outcome.path;
@@ -397,7 +462,7 @@ Future<Directory> _missingAutoSaveDirectoryResolver() async {
   throw StateError('DesktopPendingEffectExecutor 未注入自动保存目录解析器');
 }
 
-LyricsSavePersistencePort _missingFileSavePersistenceFactory(String folder) {
+LyricsSavePersistencePort _missingFileSavePersistenceFactory() {
   // 保存实现属于 infra 层，platform 层不能自行创建具体持久化对象。只有真正执行
   // 远端歌词保存时才失败，使不涉及保存的 effect 测试仍可只注入其所需端口。
   throw StateError('DesktopPendingEffectExecutor 未注入歌词保存持久化工厂');

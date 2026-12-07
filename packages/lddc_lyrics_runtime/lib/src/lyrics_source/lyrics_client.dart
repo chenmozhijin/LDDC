@@ -46,14 +46,26 @@ abstract interface class LyricsClient {
     RequestCancellationToken? cancellationToken,
   });
 
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo);
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  });
 
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo);
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  });
 
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   });
 
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data});
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  });
 }

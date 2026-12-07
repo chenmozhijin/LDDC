@@ -24,6 +24,7 @@ typedef BatchConvertControlsView = ({
   bool isRunning,
   bool hasQueue,
   bool canStart,
+  bool hasRevokedPermission,
 });
 
 // Riverpod 的 select 会用记录类型的结构相等判断是否需要重建。
@@ -51,6 +52,7 @@ BatchConvertControlsView batchConvertControlsViewOf(
   isRunning: state.isRunning,
   hasQueue: state.queueItems.isNotEmpty,
   canStart: state.canStart,
+  hasRevokedPermission: state.hasRevokedPermission,
 );
 
 const List<LyricsFormat> batchConvertTargetFormats =
@@ -117,7 +119,9 @@ String batchConvertProgressMessageText(
     BatchConvertProgressMessageCode.itemSuccess =>
       l10n.batchConvertProgressItemSuccess,
     BatchConvertProgressMessageCode.itemFailure =>
-      l10n.batchConvertProgressItemFailure,
+      message.detail?.trim().isNotEmpty == true
+          ? l10n.batchConvertProgressConversionFailed(message.detail!)
+          : l10n.batchConvertProgressItemFailure,
     BatchConvertProgressMessageCode.preparingConversion =>
       l10n.batchConvertProgressPreparingConversion,
     BatchConvertProgressMessageCode.cancellingConversion =>

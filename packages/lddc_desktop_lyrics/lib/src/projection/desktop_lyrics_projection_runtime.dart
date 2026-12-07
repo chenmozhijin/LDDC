@@ -73,6 +73,9 @@ class DesktopLyricsProjectionRuntime {
   DesktopLyricsSceneDocument? _scene;
   DesktopLyricsProjectionStyle? _floatingStyle;
   DesktopLyricsProjectionStyle? _panelStyle;
+  // Panel ticker 每帧都会检查播放资格；只依赖 scene/style 的内容资格在更新时计算，
+  // 避免逐帧重建 render plan。这里只保留布尔值，内容变化仍由 scene/style 更新触发。
+  bool _hasRenderablePanelContent = false;
   DesktopLyricsPlaybackSyncEvent? _lastSyncEvent;
   final Map<String, int> _graphemeLengthCache = <String, int>{};
   int _startTimeMs = 0;
@@ -86,6 +89,8 @@ class DesktopLyricsProjectionRuntime {
 
   bool get isPlaying => _isPlaying;
 
+  bool get hasRenderablePanelContent => _hasRenderablePanelContent;
+
   int get currentTimeMs => _currentTimeMs;
 
   void bindScene(DesktopLyricsSceneDocument? scene) {
@@ -97,6 +102,7 @@ class DesktopLyricsProjectionRuntime {
     // 换 scene 时整体清空，避免 60Hz 投影反复解析同一组 grapheme。
     _graphemeLengthCache.clear();
     _resetComputedState();
+    _refreshPanelRenderableContent();
   }
 
   void updateFloatingStyle(DesktopLyricsProjectionStyle? style) {
@@ -105,6 +111,51 @@ class DesktopLyricsProjectionRuntime {
 
   void updatePanelStyle(DesktopLyricsProjectionStyle? style) {
     _panelStyle = style;
+    _refreshPanelRenderableContent();
+  }
+
+  void _refreshPanelRenderableContent() {
+    final DesktopLyricsSceneDocument? scene = _scene;
+    final DesktopLyricsProjectionStyle? style = _panelStyle;
+    if (scene == null || style == null) {
+      _hasRenderablePanelContent = false;
+      return;
+    }
+    if (scene.isStaticText) {
+      _hasRenderablePanelContent = desktopLyricsVisibleStaticDisplayLines(
+        scene.staticDisplayLines,
+      ).isNotEmpty;
+      return;
+    }
+
+    final LyricsData origLines =
+        scene.multiLyricsData['orig'] ?? const <LyricsLine>[];
+    final List<String> enabledLangs = _resolveEnabledLangs(
+      preferred: style.enabledLangs,
+      fallback: scene.selectedLangs,
+    );
+    if (origLines.isEmpty || enabledLangs.isEmpty) {
+      _hasRenderablePanelContent = false;
+      return;
+    }
+    for (int index = 0; index < origLines.length; index += 1) {
+      for (final String lang in enabledLangs) {
+        final LyricsLine? line = lang == 'orig'
+            ? origLines[index]
+            : scene.lyricsMapping[lang]?[index];
+        if (line == null) {
+          continue;
+        }
+        final String text = line.words
+            .map((LyricsWord word) => word.text)
+            .join();
+        if (desktopLyricsHasRenderableContent(text)) {
+          _hasRenderablePanelContent = true;
+          return;
+        }
+      }
+    }
+    _hasRenderablePanelContent = false;
   }
 
   int syncEvent(DesktopLyricsPlaybackSyncEvent? event, {int? nowMs}) {
@@ -249,8 +300,14 @@ class DesktopLyricsProjectionRuntime {
             state: state,
             activeProgress: activeProgress,
             opacity: opacity,
-            transitionStartMs: _resolveTransitionStartMs(slotWindow),
-            transitionEndMs: _resolveTransitionEndMs(slotWindow),
+            transitionStartMs: resolveDesktopLyricsTransitionStartMs(
+              slotWindow,
+              track: track,
+            ),
+            transitionEndMs: resolveDesktopLyricsTransitionEndMs(
+              slotWindow,
+              track: track,
+            ),
             align: side,
             rubies: displayLine.rubies ?? const <RubySpan>[],
             words: displayLine.words,
@@ -716,14 +773,6 @@ class DesktopLyricsProjectionRuntime {
       currentTimeMs: currentTimeMs,
       track: track,
     );
-  }
-
-  int? _resolveTransitionStartMs(_ResolvedSlotWindow slotWindow) {
-    return resolveDesktopLyricsTransitionStartMs(slotWindow);
-  }
-
-  int? _resolveTransitionEndMs(_ResolvedSlotWindow slotWindow) {
-    return resolveDesktopLyricsTransitionEndMs(slotWindow);
   }
 
   _ResolvedDisplayLine? _resolveFloatingDisplayLine({

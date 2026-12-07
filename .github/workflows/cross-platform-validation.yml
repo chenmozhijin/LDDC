@@ -13,12 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: 3.47.3
+  FLUTTER_VERSION: '3.50.2'
 
 jobs:
   windows-validation:
-    runs-on: windows-latest
-    timeout-minutes: 120
+    runs-on: windows-2022
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -30,8 +30,7 @@ jobs:
       - name: Build Windows release
         id: release_build
         continue-on-error: true
-        working-directory: lddc
-        run: flutter build windows --release
+        uses: ./.github/actions/build-windows-release
       - name: Snapshot Windows production application
         id: production_e2e_artifact
         if: always() && steps.release_build.outcome == 'success'
@@ -139,6 +138,12 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: ./tool/test/run_real_integration.ps1 -Profile platform -Device windows -Platform windows
+      - name: Test owned Windows child process cleanup
+        id: process_cleanup_unit
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: ./tool/test/test_windows_process_cleanup.ps1
       - name: Run Windows file dialog automation
         id: system_ui
         if: always() && steps.debug_build.outcome == 'success'
@@ -172,6 +177,7 @@ jobs:
             --phase 'debug_build|Debug build|${{ steps.debug_build.outcome }}' `
             --phase 'offline|Offline application|${{ steps.offline.outcome }}' `
             --phase 'native_channel|Native channels|${{ steps.native_channel.outcome }}' `
+            --phase 'process_cleanup_unit|Owned child process cleanup|${{ steps.process_cleanup_unit.outcome }}' `
             --phase 'system_ui|System file dialog|${{ steps.system_ui.outcome }}' `
             --phase 'desktop_process|Desktop process|${{ steps.desktop_process.outcome }}' `
             --phase 'media_resource|Media resources|${{ steps.media_resource.outcome }}'
@@ -515,7 +521,7 @@ jobs:
       - name: Install Linux build and automation dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+          sudo apt-get install -y clang cmake ninja-build pkg-config dpkg-dev libgtk-3-dev \
             liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev dbus-x11 \
             xvfb xauth ffmpeg
       - run: flutter pub get
@@ -616,9 +622,8 @@ jobs:
       # Flutter Linux 当前不会把 Semantics identifier 暴露到 AT-SPI 子树。
       # Dogtail 脚本继续保留供人工环境验证；hosted CI 不使用坐标回退，
       # 也不把无法发现 Flutter 控件的场景伪装成自动化覆盖。
-      # desktop_multi_window 0.3.0 与上游未发布 0.3.1 的 Linux teardown
-      # 仍会错误移除 implicit FlView；上游 #448/#488 尚未修复。当前不维护
-      # 第三方 fork，也不能用忽略退出码或保留 child engine 伪造资源回收证据。
+      # desktop_multi_window 当前锁定为 0.3.1。Linux 子窗口关闭与
+      # implicit FlView 的已知问题见上游 #448/#488，继续记录人工验证结果。
       - name: Record Linux multi-window known issue
         if: always()
         run: |
@@ -696,12 +701,17 @@ jobs:
             -alias lddc-ci-artifact \
             -keyalg RSA -keysize 2048 -validity 30 \
             -dname "CN=LDDC CI artifact, OU=CI, O=chenmozhijin, C=CN"
+          certificate_sha256="$(keytool -exportcert \
+            -keystore "$keystore" \
+            -storepass "$store_password" \
+            -alias lddc-ci-artifact | openssl dgst -sha256 -r | awk '{print toupper($1)}')"
           {
             echo "LDDC_CI_ARTIFACT_KEYSTORE=$keystore"
             echo "LDDC_CI_ARTIFACT_STORE_PASSWORD=$store_password"
             echo "LDDC_CI_ARTIFACT_KEY_ALIAS=lddc-ci-artifact"
             echo "LDDC_CI_ARTIFACT_KEY_PASSWORD=$key_password"
           } >> "$GITHUB_ENV"
+          echo "certificate_sha256=$certificate_sha256" >> "$GITHUB_OUTPUT"
       - name: Build signed Android release outputs
         id: release_build
         continue-on-error: true
@@ -726,17 +736,30 @@ jobs:
         id: release_verify
         if: always() && steps.release_package.outcome == 'success'
         continue-on-error: true
+        env:
+          EXPECTED_CERTIFICATE_SHA256: ${{ steps.ci_keystore.outputs.certificate_sha256 }}
         run: |
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -n "$apksigner"
           apk="$(ls build/release-artifacts/android/LDDC-*-android.apk | head -n 1)"
           aab="$(ls build/release-artifacts/android/LDDC-*-android.aab | head -n 1)"
           test -n "$apk" && test -n "$aab"
-          "$apksigner" verify --print-certs "$apk"
-          # AAB 用 JAR 签名，jarsigner 是 JDK 自带工具。
-          jarsigner -verify "$aab"
+          python tool/test/verify_android_release_artifacts.py \
+            --apksigner "$apksigner" \
+            --jarsigner "$(command -v jarsigner)" \
+            --keytool "$(command -v keytool)" \
+            --apk "$apk" \
+            --aab "$aab" \
+            --expected-certificate-sha256 "$EXPECTED_CERTIFICATE_SHA256"
+      - name: Test Android signature verifier against temporary signed fixtures
+        id: release_verify_tests
+        if: always()
+        continue-on-error: true
+        run: >-
+          python -m unittest
+          tool.test.test_quality_tools.QualityToolTests.test_android_release_verifier_uses_real_signatures_and_expected_certificate
       - name: Upload Android release artifacts
-        if: always() && steps.release_package.outcome == 'success'
+        if: always() && steps.release_package.outcome == 'success' && steps.release_verify.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: release-android
@@ -778,6 +801,9 @@ jobs:
           python tool/test/ci_phase_summary.py `
             --title 'Android validation' `
             --phase 'release_build|Release APK and AAB|${{ steps.release_build.outcome }}' `
+            --phase 'release_package|Package APK and AAB|${{ steps.release_package.outcome }}' `
+            --phase 'release_verify|Verify Android signatures|${{ steps.release_verify.outcome }}' `
+            --phase 'release_verify_tests|Test signature verifier with temporary keys|${{ steps.release_verify_tests.outcome }}' `
             --phase 'platform_validation|Application and DocumentsUI|${{ steps.platform_validation.outcome }}'
       - name: Upload Android diagnostics
         if: always() && steps.required_outcomes.outcome != 'success'

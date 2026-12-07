@@ -10,17 +10,20 @@ class IoHttpTransport implements StreamingHttpTransport {
   IoHttpTransport({
     HttpClient? client,
     bool autoUncompress = true,
+    this._followRedirects = true,
     this.requestOpener,
   }) : _client = client ?? HttpClient() {
     _client.autoUncompress = autoUncompress;
   }
 
   final HttpClient _client;
+  final bool _followRedirects;
   // opener 只用于验证连接阶段的迟到 request 回收；生产环境始终使用 HttpClient。
   // IoHttpTransport 不从公共 barrel 导出，因此该测试注入点不会扩大 Runtime API。
   final Future<HttpClientRequest> Function(String method, Uri uri)?
   requestOpener;
-  final Set<HttpClientRequest> _activeRequests = <HttpClientRequest>{};
+  // 收到响应头后由正文读取器接管取消，HttpClientRequest.abort 此时已不关闭连接。
+  final _activeRequests = <HttpClientRequest, Future<void> Function()?>{};
   bool _closed = false;
 
   @override
@@ -29,16 +32,25 @@ class IoHttpTransport implements StreamingHttpTransport {
       return;
     }
     _closed = true;
-    for (final HttpClientRequest request in _activeRequests.toList()) {
-      request.abort(const RequestCancelledException());
+    final cleanup = <Future<void>>[];
+    for (final entry in _activeRequests.entries.toList()) {
+      final cancelBody = entry.value;
+      if (cancelBody == null) {
+        entry.key.abort(const RequestCancelledException());
+      } else {
+        cleanup.add(cancelBody());
+      }
     }
     _activeRequests.clear();
     _client.close(force: true);
+    await Future.wait(cleanup);
   }
 
   @override
   Future<HttpTransportResponse> send(HttpTransportRequest request) async {
     _ensureOpen();
+    // 连接、响应头和正文共用单调时钟预算，不能每个阶段重新获得完整 timeout。
+    final Stopwatch elapsed = Stopwatch()..start();
     final RequestCancellationToken? token = request.cancellationToken;
     token?.throwIfCancelled();
     final Uri targetUri = _withQueryParameters(
@@ -62,12 +74,14 @@ class IoHttpTransport implements StreamingHttpTransport {
     try {
       nativeRequest = await _awaitStage<HttpClientRequest>(
         openFuture,
-        timeout: request.timeout,
+        timeout: request.timeout - elapsed.elapsed,
         token: token,
         onAbort: () {},
       );
-      _activeRequests.add(nativeRequest);
+      _ensureOpen();
+      _activeRequests[nativeRequest] = null;
       token?.throwIfCancelled();
+      nativeRequest.followRedirects = _followRedirects;
       request.headers.forEach(nativeRequest.headers.set);
       final Uint8List? body = request.body;
       if (body != null && body.isNotEmpty) {
@@ -77,16 +91,18 @@ class IoHttpTransport implements StreamingHttpTransport {
       final HttpClientResponse nativeResponse =
           await _awaitStage<HttpClientResponse>(
             nativeRequest.close(),
-            timeout: request.timeout,
+            timeout: request.timeout - elapsed.elapsed,
             token: token,
             onAbort: () =>
                 nativeRequest?.abort(const RequestCancelledException()),
+            onLateResponse: _discardResponse,
           );
       final Uint8List responseBody = await _readBody(
         nativeResponse,
-        timeout: request.timeout,
+        request: nativeRequest,
+        maxBytes: request.maxResponseBytes,
+        timeout: request.timeout - elapsed.elapsed,
         token: token,
-        onAbort: () => nativeRequest?.abort(const RequestCancelledException()),
       );
       return HttpTransportResponse(
         statusCode: nativeResponse.statusCode,
@@ -96,6 +112,7 @@ class IoHttpTransport implements StreamingHttpTransport {
       );
     } catch (_) {
       abandonOpenRequest = true;
+      nativeRequest?.abort(const RequestCancelledException());
       rethrow;
     } finally {
       if (nativeRequest != null) {
@@ -109,6 +126,7 @@ class IoHttpTransport implements StreamingHttpTransport {
     HttpTransportRequest request,
   ) async {
     _ensureOpen();
+    final Stopwatch elapsed = Stopwatch()..start();
     final RequestCancellationToken? token = request.cancellationToken;
     token?.throwIfCancelled();
     final Uri targetUri = _withQueryParameters(
@@ -136,13 +154,15 @@ class IoHttpTransport implements StreamingHttpTransport {
       final HttpClientRequest requestHandle =
           await _awaitStage<HttpClientRequest>(
             openFuture,
-            timeout: request.timeout,
+            timeout: request.timeout - elapsed.elapsed,
             token: token,
             onAbort: () {},
           );
       nativeRequest = requestHandle;
-      _activeRequests.add(requestHandle);
+      _ensureOpen();
+      _activeRequests[requestHandle] = null;
       token?.throwIfCancelled();
+      requestHandle.followRedirects = _followRedirects;
       request.headers.forEach(requestHandle.headers.set);
       final Uint8List? body = request.body;
       if (body != null && body.isNotEmpty) {
@@ -152,17 +172,19 @@ class IoHttpTransport implements StreamingHttpTransport {
       final HttpClientResponse nativeResponse =
           await _awaitStage<HttpClientResponse>(
             requestHandle.close(),
-            timeout: request.timeout,
+            timeout: request.timeout - elapsed.elapsed,
             token: token,
             onAbort: () =>
                 requestHandle.abort(const RequestCancelledException()),
+            onLateResponse: _discardResponse,
           );
       return HttpTransportStreamResponse(
         statusCode: nativeResponse.statusCode,
         body: _cancellableBodyStream(
           nativeResponse,
           request: requestHandle,
-          timeout: request.timeout,
+          maxBytes: request.maxResponseBytes,
+          timeout: request.timeout - elapsed.elapsed,
           token: token,
         ),
         headers: _readHeaders(nativeResponse),
@@ -170,6 +192,7 @@ class IoHttpTransport implements StreamingHttpTransport {
       );
     } catch (_) {
       abandonOpenRequest = true;
+      nativeRequest?.abort(const RequestCancelledException());
       if (nativeRequest != null) {
         _activeRequests.remove(nativeRequest);
       }
@@ -195,8 +218,8 @@ class IoHttpTransport implements StreamingHttpTransport {
     required Duration timeout,
     required RequestCancellationToken? token,
     required void Function() onAbort,
+    Future<void> Function(T)? onLateResponse,
   }) {
-    token?.throwIfCancelled();
     final Completer<T> completer = Completer<T>();
     Timer? timer;
     void Function()? removeCancellationListener;
@@ -214,9 +237,12 @@ class IoHttpTransport implements StreamingHttpTransport {
     }
 
     future.then<void>(
-      (T value) {
+      (T value) async {
         if (!completer.isCompleted) {
           completer.complete(value);
+        } else {
+          // 取消与响应头到达可能交错。迟到的正文也需要取消订阅。
+          await onLateResponse?.call(value);
         }
       },
       onError: (Object error, StackTrace stackTrace) {
@@ -238,34 +264,35 @@ class IoHttpTransport implements StreamingHttpTransport {
 
   Future<Uint8List> _readBody(
     HttpClientResponse response, {
+    required HttpClientRequest request,
+    required int maxBytes,
     required Duration timeout,
     required RequestCancellationToken? token,
-    required void Function() onAbort,
   }) {
-    token?.throwIfCancelled();
     final Completer<Uint8List> completer = Completer<Uint8List>();
     final BytesBuilder builder = BytesBuilder(copy: false);
     late final StreamSubscription<List<int>> subscription;
     Timer? timer;
     void Function()? removeCancellationListener;
 
-    void completeError(Object error, [StackTrace? stackTrace]) {
+    Future<void> completeError(Object error, [StackTrace? stackTrace]) async {
       if (completer.isCompleted) {
         return;
       }
-      onAbort();
-      unawaited(subscription.cancel());
-      if (stackTrace == null) {
-        completer.completeError(error);
-      } else {
-        completer.completeError(error, stackTrace);
-      }
+      completer.completeError(error, stackTrace);
+      await subscription.cancel();
     }
 
     subscription = response.listen(
-      builder.add,
+      (List<int> chunk) {
+        if (chunk.length > maxBytes - builder.length) {
+          unawaited(completeError(HttpResponseTooLargeException(maxBytes)));
+          return;
+        }
+        builder.add(chunk);
+      },
       onError: (Object error, StackTrace stackTrace) {
-        completeError(error, stackTrace);
+        unawaited(completeError(error, stackTrace));
       },
       onDone: () {
         if (!completer.isCompleted) {
@@ -276,10 +303,16 @@ class IoHttpTransport implements StreamingHttpTransport {
     );
     timer = Timer(
       timeout,
-      () => completeError(RequestTimeoutException(timeout)),
+      () => unawaited(completeError(RequestTimeoutException(timeout))),
     );
+    Future<void> cancel() => completeError(const RequestCancelledException());
+    if (_closed) {
+      unawaited(cancel());
+    } else {
+      _activeRequests[request] = cancel;
+    }
     removeCancellationListener = token?.addCancellationListener(
-      () => completeError(const RequestCancelledException()),
+      () => unawaited(cancel()),
     );
     return completer.future.whenComplete(() {
       timer?.cancel();
@@ -290,6 +323,7 @@ class IoHttpTransport implements StreamingHttpTransport {
   Stream<List<int>> _cancellableBodyStream(
     HttpClientResponse response, {
     required HttpClientRequest request,
+    required int maxBytes,
     required Duration timeout,
     required RequestCancellationToken? token,
   }) {
@@ -298,6 +332,7 @@ class IoHttpTransport implements StreamingHttpTransport {
     Timer? timer;
     void Function()? removeCancellationListener;
     bool finished = false;
+    int receivedBytes = 0;
 
     Future<void> finish([Object? error, StackTrace? stackTrace]) async {
       if (finished) {
@@ -307,11 +342,13 @@ class IoHttpTransport implements StreamingHttpTransport {
       timer?.cancel();
       removeCancellationListener?.call();
       _activeRequests.remove(request);
-      await subscription?.cancel();
+      // 未监听的正文仍拥有连接。先建立订阅再立即取消，避免为了关闭而读完整正文。
+      await (subscription?.cancel() ?? _discardResponse(response));
       if (error != null) {
         controller.addError(error, stackTrace);
       }
-      await controller.close();
+      // close 的 Future 会等下游订阅及恢复读取，资源释放不能等待它。
+      unawaited(controller.close());
     }
 
     controller = StreamController<List<int>>(
@@ -321,30 +358,45 @@ class IoHttpTransport implements StreamingHttpTransport {
           return;
         }
         subscription = response.listen(
-          controller.add,
+          (List<int> chunk) {
+            if (chunk.length > maxBytes - receivedBytes) {
+              unawaited(finish(HttpResponseTooLargeException(maxBytes)));
+              return;
+            }
+            receivedBytes += chunk.length;
+            controller.add(chunk);
+          },
           onError: (Object error, StackTrace stackTrace) {
             unawaited(finish(error, stackTrace));
           },
           onDone: () => unawaited(finish()),
         );
       },
-      onCancel: () async {
-        request.abort(const RequestCancelledException());
-        await finish();
-      },
+      // 下游暂停时暂停原生流，避免暂停期间继续向controller无界堆积字节。
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: finish,
     );
     // body stream 即使暂时无人监听也仍占用原生响应和 socket，因此 deadline 与
     // 取消监听必须从收到 headers 后立即生效，不能延迟到 Dart 订阅建立时才注册。
-    timer = Timer(timeout, () {
-      request.abort(RequestTimeoutException(timeout));
-      unawaited(finish(RequestTimeoutException(timeout)));
-    });
-    removeCancellationListener = token?.addCancellationListener(() {
-      request.abort(const RequestCancelledException());
-      unawaited(finish(const RequestCancelledException()));
-    });
+    timer = Timer(
+      timeout,
+      () => unawaited(finish(RequestTimeoutException(timeout))),
+    );
+    Future<void> cancel() => finish(const RequestCancelledException());
+    if (_closed) {
+      unawaited(cancel());
+    } else {
+      _activeRequests[request] = cancel;
+      removeCancellationListener = token?.addCancellationListener(
+        () => unawaited(cancel()),
+      );
+    }
     return controller.stream;
   }
+
+  Future<void> _discardResponse(HttpClientResponse response) =>
+      response.listen(null, onError: (Object _, StackTrace _) {}).cancel();
 
   Map<String, String> _readHeaders(HttpClientResponse response) {
     final Map<String, String> headers = <String, String>{};

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../../translate/translation_options.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import '../../translate/translation_progress.dart';
+import '../http_transport.dart';
 import '../json_api_reader.dart';
 import 'translate_http_client.dart';
 import 'translate_http_client_stub.dart'
@@ -30,11 +31,19 @@ class OpenAiRequestExecutorImpl {
     TranslateHttpClient? client,
     this._timeout = const Duration(seconds: 120),
     this._userAgent = 'LDDC-Flutter',
+    this._streamLimits = (
+      event: 512 * 1024,
+      line: 128 * 1024,
+      output: 4 * 1024 * 1024,
+    ),
   }) : _client = client ?? client_factory.createDefaultTranslateHttpClient();
 
   final TranslateHttpClient _client;
   final Duration _timeout;
   final String _userAgent;
+  // 大小均按解码后的 UTF-16 代码单元计算，分别约束协议缓冲、尾行及最终译文。
+  final ({int event, int line, int output}) _streamLimits;
+  static final RegExp _lineBreak = RegExp(r'[\r\n]');
 
   Future<void> close() => _client.close();
 
@@ -48,27 +57,26 @@ class OpenAiRequestExecutorImpl {
     OpenAiTranslationProgressCallback? onProgress,
   }) async {
     if (onProgress != null) {
-      try {
-        return await _executeStream(
-          baseUrl: baseUrl,
-          apiKey: apiKey,
-          model: model,
-          profile: profile,
-          prompt: prompt,
-          totalLines: totalLines,
-          onProgress: onProgress,
-        );
-      } on UnsupportedError {
-        // 当前平台或 HTTP 适配器无法提供真实字节流时回落到普通请求。
-        // UI 会继续显示不确定进度，避免用完整响应伪造逐行进度。
-        onProgress(
-          OpenAiTranslationProgress(
-            completedLines: 0,
-            totalLines: totalLines,
-            isIndeterminate: true,
-          ),
-        );
+      final content = await _executeStream(
+        baseUrl: baseUrl,
+        apiKey: apiKey,
+        model: model,
+        profile: profile,
+        prompt: prompt,
+        totalLines: totalLines,
+        onProgress: onProgress,
+      );
+      if (content != null) {
+        return content;
       }
+      // 仅在确认流式能力不可用后回退，完整响应期间显示不确定进度。
+      onProgress(
+        OpenAiTranslationProgress(
+          completedLines: 0,
+          totalLines: totalLines,
+          isIndeterminate: true,
+        ),
+      );
     }
     return _executeBuffered(
       baseUrl: baseUrl,
@@ -102,7 +110,7 @@ class OpenAiRequestExecutorImpl {
         'Content-Type': 'application/json',
         'User-Agent': _userAgent,
         'Accept-Charset': 'utf-8',
-        'Accept-Encoding': 'gzip, deflate, br',
+        'Accept-Encoding': 'gzip',
       },
       body: Uint8List.fromList(utf8.encode(jsonEncode(body))),
       timeout: _timeout,
@@ -131,7 +139,7 @@ class OpenAiRequestExecutorImpl {
     return content;
   }
 
-  Future<String> _executeStream({
+  Future<String?> _executeStream({
     required String baseUrl,
     required String apiKey,
     required String model,
@@ -149,24 +157,32 @@ class OpenAiRequestExecutorImpl {
     };
     _applyDisableThinkingFields(profile, body);
 
-    final response = await _client.postStream(
-      uri: _buildEndpoint(baseUrl),
-      headers: <String, String>{
-        'Authorization': 'Bearer $apiKey',
-        'Content-Type': 'application/json',
-        'User-Agent': _userAgent,
-        'Accept-Charset': 'utf-8',
-        'Accept': 'text/event-stream',
-      },
-      body: Uint8List.fromList(utf8.encode(jsonEncode(body))),
-      timeout: _timeout,
-    );
+    final uri = _buildEndpoint(baseUrl);
+    final requestBody = Uint8List.fromList(utf8.encode(jsonEncode(body)));
+    final HttpTransportStreamResponse response;
+    try {
+      response = await _client.postStream(
+        uri: uri,
+        headers: <String, String>{
+          'Authorization': 'Bearer $apiKey',
+          'Content-Type': 'application/json',
+          'User-Agent': _userAgent,
+          'Accept-Charset': 'utf-8',
+          'Accept': 'text/event-stream',
+        },
+        body: requestBody,
+        timeout: _timeout,
+      );
+    } on UnsupportedError {
+      // 适配器用此异常表示无法提供流式请求。读取正文和进度回调的异常须原样传播。
+      return null;
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final String bodyText = await _readStreamText(response.body);
       if (_looksLikeStreamUnsupported(response.statusCode, bodyText)) {
         // 只有服务端明确表示流式能力不可用时才回落普通请求。
         // 鉴权、模型名、额度等真实错误必须继续抛出，避免把配置问题伪装成成功。
-        throw UnsupportedError('当前端点不支持 OpenAI 流式响应');
+        return null;
       }
       throw LddcTranslateException(
         'OpenAI 流式翻译请求失败: ${response.statusCode}'
@@ -175,6 +191,9 @@ class OpenAiRequestExecutorImpl {
     }
 
     final StringBuffer content = StringBuffer();
+    final StringBuffer pendingLine = StringBuffer();
+    final RegExp indexedLine = RegExp(r'^\s*\d+\|');
+    int completedLines = 0;
     int reportedLines = 0;
     await for (final String data in _sseDataEvents(response.body)) {
       if (data.trim() == '[DONE]') {
@@ -205,11 +224,24 @@ class OpenAiRequestExecutorImpl {
       if (chunk == null || chunk.isEmpty) {
         continue;
       }
+      if (content.length + chunk.length > _streamLimits.output) {
+        throw const LddcTranslateException('OpenAI 流式译文超过总大小限制');
+      }
       content.write(chunk);
-      final int completed = _countCompletedLines(
-        content.toString(),
-        includeTrailingLine: false,
-      ).clamp(0, totalLines);
+      // 只扫描新chunk和未结束的一行，避免每个事件重新复制/扫描整个已接收输出。
+      final parts = chunk.split('\n');
+      for (var i = 0; i < parts.length; i++) {
+        final part = parts[i];
+        if (pendingLine.length + part.length > _streamLimits.line) {
+          throw const LddcTranslateException('OpenAI 流式单行译文超过大小限制');
+        }
+        pendingLine.write(part);
+        if (i < parts.length - 1) {
+          if (indexedLine.hasMatch(pendingLine.toString())) completedLines++;
+          pendingLine.clear();
+        }
+      }
+      final int completed = completedLines.clamp(0, totalLines);
       if (completed > reportedLines) {
         reportedLines = completed;
         onProgress(
@@ -221,10 +253,10 @@ class OpenAiRequestExecutorImpl {
         );
       }
     }
-    final int finalCompleted = _countCompletedLines(
-      content.toString(),
-      includeTrailingLine: true,
-    ).clamp(0, totalLines);
+    final int finalCompleted =
+        (completedLines +
+                (indexedLine.hasMatch(pendingLine.toString()) ? 1 : 0))
+            .clamp(0, totalLines);
     if (finalCompleted > reportedLines) {
       onProgress(
         OpenAiTranslationProgress(
@@ -262,28 +294,65 @@ class OpenAiRequestExecutorImpl {
     }
   }
 
-  static Stream<String> _sseDataEvents(Stream<List<int>> bytes) async* {
-    final List<String> dataLines = <String>[];
-    await for (final String line
-        in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
+  Stream<String> _sseDataEvents(Stream<List<int>> bytes) async* {
+    const eventTooLarge = LddcTranslateException('OpenAI 流式事件超过大小限制');
+    final int limit = _streamLimits.event;
+    final data = StringBuffer();
+    bool hasData = false;
+    int lineLength = 0;
+    // 在 LineSplitter 之前检查跨分片的行长，避免它为没有换行的输入一直累积。
+    final chunks = utf8.decoder.bind(bytes).map((chunk) {
+      int start = 0;
+      for (final match in _lineBreak.allMatches(chunk)) {
+        if (lineLength + match.start - start > limit) {
+          throw eventTooLarge;
+        }
+        lineLength = 0;
+        start = match.end;
+      }
+      lineLength += chunk.length - start;
+      if (lineLength > limit) {
+        throw eventTooLarge;
+      }
+      return chunk;
+    });
+    await for (final String line in chunks.transform(const LineSplitter())) {
       if (line.isEmpty) {
-        if (dataLines.isNotEmpty) {
-          yield dataLines.join('\n');
-          dataLines.clear();
+        if (hasData) {
+          final event = data.toString();
+          data.clear();
+          hasData = false;
+          yield event;
         }
         continue;
       }
       if (line.startsWith('data:')) {
-        dataLines.add(line.substring(5).trimLeft());
+        final value = line.substring(5).trimLeft();
+        final separatorLength = hasData ? 1 : 0;
+        if (data.length + separatorLength + value.length > limit) {
+          throw eventTooLarge;
+        }
+        if (hasData) {
+          data.write('\n');
+        }
+        data.write(value);
+        hasData = true;
       }
     }
-    if (dataLines.isNotEmpty) {
-      yield dataLines.join('\n');
+    if (hasData) {
+      yield data.toString();
     }
   }
 
-  static Future<String> _readStreamText(Stream<List<int>> bytes) {
-    return utf8.decoder.bind(bytes).join();
+  Future<String> _readStreamText(Stream<List<int>> bytes) async {
+    final text = StringBuffer();
+    await for (final chunk in utf8.decoder.bind(bytes)) {
+      if (text.length + chunk.length > _streamLimits.event) {
+        throw const LddcTranslateException('OpenAI 流式错误正文超过大小限制');
+      }
+      text.write(chunk);
+    }
+    return text.toString();
   }
 
   static bool _looksLikeStreamUnsupported(int statusCode, String bodyText) {
@@ -291,33 +360,9 @@ class OpenAiRequestExecutorImpl {
       return false;
     }
     final String normalized = bodyText.toLowerCase();
-    return normalized.contains('stream') &&
+    return (normalized.contains('stream') || normalized.contains('sse')) &&
         (normalized.contains('not support') ||
             normalized.contains('unsupported') ||
-            normalized.contains('not implemented') ||
-            normalized.contains('sse'));
-  }
-
-  static int _countCompletedLines(
-    String content, {
-    required bool includeTrailingLine,
-  }) {
-    String normalized = content.trimLeft();
-    if (normalized.startsWith('```')) {
-      final int lineBreak = normalized.indexOf('\n');
-      if (lineBreak < 0) {
-        return 0;
-      }
-      normalized = normalized.substring(lineBreak + 1);
-    }
-    final List<String> lines = normalized.split('\n');
-    if (!includeTrailingLine &&
-        normalized.isNotEmpty &&
-        !normalized.endsWith('\n')) {
-      lines.removeLast();
-    }
-    return lines
-        .where((String line) => RegExp(r'^\s*\d+\|').hasMatch(line))
-        .length;
+            normalized.contains('not implemented'));
   }
 }

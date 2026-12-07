@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../logging/desktop_lyrics_logger.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -293,15 +293,19 @@ class DesktopFloatingWindowShellPageState
       ' alwaysOnTop=${flags.alwaysOnTop}'
       ' frameless=${flags.frameless}',
     );
-    await windowManager.setSize(
-      Size(windowRect?.width ?? 1200, windowRect?.height ?? 150),
+    await windowManager.setMinimumSize(
+      DesktopFloatingWindowGeometryCoordinator.minimumSize,
     );
-    if (windowRect == null && defaultTargetPlatform == TargetPlatform.windows) {
-      await desktopWindowStyleChannel.invokeMethod<bool>('centerWindow');
-    } else if (windowRect == null) {
-      await windowManager.center();
+    if (windowRect == null) {
+      await windowManager.setSize(const Size(1200, 150));
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        await desktopWindowStyleChannel.invokeMethod<bool>('centerWindow');
+      } else {
+        await windowManager.center();
+      }
+    } else {
+      await _geometryCoordinator.applyInitialWindowRect(windowRect);
     }
-    await _geometryCoordinator.applyInitialWindowRect(windowRect);
     await _applyWindowStyle(flags, force: true);
     _lastAppliedFlags = flags;
     await _applyFloatingToolWindowStyle();

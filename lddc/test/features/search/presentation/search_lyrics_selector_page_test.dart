@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +8,7 @@ import 'package:lddc/src/app/bootstrap/app_providers.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/features/search/application/search_ui_host_mapper.dart';
@@ -558,7 +559,7 @@ Future<void> _pumpSelectorPage(
       container: container,
       child: MaterialApp(
         locale: const Locale('zh'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (BuildContext context) => SearchLyricsSelectorPage(
@@ -588,6 +589,7 @@ ProviderContainer _createContainer({_FakeTranslateApi? translateApi}) {
     overrides: [
       searchWorkflowDependenciesProvider.overrideWithValue(
         SearchWorkflowDependencies(
+          androidSafTreeOperations: AndroidSafTreeOperations(),
           optionsResolver: () => repository.current.toSearchWorkflowOptions(),
           capabilities: capability.toSearchWorkflowCapabilities(),
           lyricsApi: lyricsApi,
@@ -747,6 +749,7 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     resolveCalls += 1;
     final LyricsResolveResult? result = resolveBySongId[songInfo.id];
@@ -757,19 +760,30 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     songlistCalls += 1;
     return songlistById[songListInfo.id] ??
         APIResultList<SongInfo>(const <SongInfo>[], info: songListInfo);
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('SearchLyricsSelector 测试场景不支持候选歌词列表');
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     lyricsCalls += 1;
     if (info case final LyricInfo lyric) {
       final Lyrics? lyrics = lyricsById[lyric.id];
@@ -813,21 +827,20 @@ class _FakeTranslateApi implements TranslationClient {
   }
 }
 
-LyricsSavePersistencePort _fakePersistenceFactory(String target) {
-  return _FakeLyricsSavePersistence(target);
+LyricsSavePersistencePort _fakePersistenceFactory() {
+  return _FakeLyricsSavePersistence();
 }
 
 class _FakeLyricsSavePersistence extends LyricsSavePersistencePort {
-  _FakeLyricsSavePersistence(this.target);
-
-  final String target;
-
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    return '$target/${request.songInfo.title ?? 'lyrics'}';
+    return LyricsSaveOutcome(
+      path: target.displayPath,
+      displayPath: target.displayPath,
+    );
   }
 }
 
@@ -847,16 +860,10 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   }
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    return AndroidSafTreePage(
-      entries: const <AndroidSafTreeEntry>[],
-      nextOffset: null,
-    );
-  }
+    int chunkSize = 128,
+  }) => const Stream<List<AndroidSafTreeEntry>>.empty();
 
   @override
   Future<List<AndroidSafPersistedTree>> listPersistedTrees() async {
@@ -867,6 +874,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) async {
     return const AndroidSafTreeToken(uri: 'content://tree/test');
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}

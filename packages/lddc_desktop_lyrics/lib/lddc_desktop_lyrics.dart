@@ -22,6 +22,7 @@ export 'src/window/desktop_selector_window_host.dart';
 export 'src/window/desktop_selector_window_shell_page.dart';
 export 'src/window/desktop_sub_window_runtime.dart';
 export 'src/window/desktop_window_backend.dart';
+export 'src/window/desktop_window_app_configuration.dart';
 export 'src/window/desktop_window_interaction.dart';
 export 'src/window/desktop_window_launch.dart';
 export 'src/window/desktop_window_lifecycle.dart';

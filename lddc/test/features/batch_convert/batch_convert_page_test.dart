@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +10,7 @@ import 'package:lddc/src/app/bootstrap/app_providers.dart';
 import 'package:lddc/src/app/bootstrap/app_runtime_providers.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -20,6 +21,7 @@ import 'package:lddc/src/features/batch_convert/application/batch_convert_overwr
 import 'package:lddc/src/features/batch_convert/application/batch_convert_page_controller.dart';
 import 'package:lddc/src/features/batch_convert/application/batch_convert_page_state.dart';
 import 'package:lddc/src/features/batch_convert/presentation/batch_convert_page.dart';
+import 'package:lddc/src/features/batch_convert/presentation/batch_convert_notice_text.dart';
 import 'package:lddc/src/platform/drag_drop/drag_drop_port.dart';
 import 'package:lddc/src/shared/ui/components/desktop_page_interaction_scope.dart';
 import 'package:path/path.dart' as p;
@@ -31,6 +33,239 @@ const String _safLyricsUri =
     'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Fa.lrc';
 
 void main() {
+  testWidgets('批量转换页面错误根据语义码显示本地化摘要和原始详情', (WidgetTester tester) async {
+    const BatchConvertNoticeCode code = BatchConvertNoticeCode.conversionFailed;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (BuildContext context) => Text(
+            batchConvertPageErrorText(
+              context,
+              code: code,
+              detail: 'permission denied',
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.text('Batch conversion failed: permission denied'),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (BuildContext context) => Text(
+            batchConvertPageErrorText(context, code: code, detail: '权限拒绝'),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('批量转换失败：权限拒绝'), findsOneWidget);
+  });
+
+  test('F24收尾等待在途写入，保留已完成摘要，重新授权后可恢复执行', () async {
+    final operations = AndroidSafTreeOperations();
+    addTearDown(operations.close);
+    final io = _GatedBatchConvertFileIo()..existsResult.complete(false);
+    final started = Completer<void>();
+    final cleanup = Completer<void>();
+    BatchConvertCancellationToken? token;
+    final fixture = _createSafImportedContainer(
+      treeOperations: operations,
+      fileIo: io,
+      saveTree: (treeUri: _safTreeUri, treeLabel: 'Music'),
+      useCase: _StubBatchConvertUseCase(
+        handler:
+            ({
+              required items,
+              required targetFormat,
+              convertOptions,
+              allowOverwrite = false,
+              cancellationToken,
+              onProgress,
+            }) async {
+              token = cancellationToken;
+              started.complete();
+              await cleanup.future;
+              return BatchConvertResult(
+                successCount: 1,
+                failureCount: 0,
+                cancelled: true,
+                logs: const [],
+              );
+            },
+      ),
+    );
+    final container = fixture.container;
+    addTearDown(container.dispose);
+    addTearDown(() {
+      if (!cleanup.isCompleted) cleanup.complete();
+    });
+    final controller = container.read(
+      batchConvertPageControllerProvider.notifier,
+    );
+    await controller.addDirectories();
+    controller.updateTargetFormat(LyricsFormat.srt);
+    final running = controller.startOrCancel();
+    await started.future;
+    var released = false;
+    final revoke = operations.revoke(
+      treeUri: _safTreeUri,
+      release: () async {
+        expect(controller.currentState.isBusy, isFalse);
+        released = true;
+      },
+    );
+    expect(token?.isCancelled, isTrue);
+    expect(released, isFalse);
+    cleanup.complete();
+    await running;
+    await revoke;
+    expect(controller.currentState.runSummary?.successCount, 1);
+    expect(controller.currentState.queueItems, hasLength(1));
+    expect(controller.currentState.canStart, isFalse);
+    await controller.selectSaveRootDirectory();
+    expect(controller.currentState.hasRevokedPermission, isFalse);
+    expect(controller.currentState.canStart, isTrue);
+    expect(operations.activeCount, 0);
+  });
+  test('F24撤权等待SAF扫描的流清理，保留队列但禁止失效授权重跑', () async {
+    final operations = AndroidSafTreeOperations();
+    addTearDown(operations.close);
+    final port = _PausedPagingAndroidSafTreePort(
+      childrenByUri: {
+        _safTreeUri: const [
+          AndroidSafTreeEntry(
+            uri: _safLyricsUri,
+            displayName: 'a.lrc',
+            mimeType: 'text/plain',
+            isDirectory: false,
+            isFile: true,
+          ),
+        ],
+      },
+    );
+    final container = _createContainer(
+      capability: _mobileCapability(),
+      treeOperations: operations,
+      safTreePort: port,
+      picker: _FakeBatchConvertInputPicker(
+        importTree: (treeUri: _safTreeUri, treeLabel: 'Music'),
+      ),
+    );
+    addTearDown(container.dispose);
+    addTearDown(() {
+      if (!port.releaseSecondPage.isCompleted) {
+        port.releaseSecondPage.complete();
+      }
+    });
+    final controller = container.read(
+      batchConvertPageControllerProvider.notifier,
+    );
+    final importing = controller.addDirectories();
+    await port.secondPageStarted.future;
+    var released = false;
+    final revoke = operations.revoke(
+      treeUri: _safTreeUri,
+      release: () async {
+        expect(controller.currentState.isBusy, isFalse);
+        released = true;
+      },
+    );
+    expect(released, isFalse);
+    expect(operations.activeCount, 1);
+    port.releaseSecondPage.complete();
+    await importing;
+    await revoke;
+    expect(released, isTrue);
+    expect(operations.activeCount, 0);
+    expect(controller.currentState.hasRevokedPermission, isTrue);
+    expect(controller.currentState.canStart, isFalse);
+    await controller.startOrCancel();
+    expect(
+      controller.currentState.notice?.code,
+      BatchConvertNoticeCode.safPermissionRevoked,
+    );
+  });
+
+  for (final duringConfirmation in [false, true]) {
+    test('F24撤权覆盖${duringConfirmation ? "确认" : "预检"}等待，迟到结果不能启动写入', () async {
+      final operations = AndroidSafTreeOperations();
+      addTearDown(operations.close);
+      final io = _GatedBatchConvertFileIo();
+      final confirmationStarted = Completer<void>();
+      final confirmation = Completer<bool>();
+      var runs = 0;
+      final fixture = _createSafImportedContainer(
+        treeOperations: operations,
+        fileIo: io,
+        confirmOverwrite: (_) {
+          confirmationStarted.complete();
+          return confirmation.future;
+        },
+        useCase: _StubBatchConvertUseCase(
+          handler:
+              ({
+                required items,
+                required targetFormat,
+                convertOptions,
+                allowOverwrite = false,
+                cancellationToken,
+                onProgress,
+              }) async {
+                runs++;
+                throw StateError('取消后不得执行');
+              },
+        ),
+      );
+      final container = fixture.container;
+      addTearDown(container.dispose);
+      addTearDown(() {
+        if (!io.existsResult.isCompleted) io.existsResult.complete(false);
+        if (!confirmation.isCompleted) confirmation.complete(false);
+      });
+      final controller = container.read(
+        batchConvertPageControllerProvider.notifier,
+      );
+      await controller.addDirectories();
+      controller.updateTargetFormat(LyricsFormat.srt);
+      final running = controller.startOrCancel();
+      await io.existsStarted.future;
+      if (duringConfirmation) {
+        io.existsResult.complete(true);
+        await confirmationStarted.future;
+      }
+      var released = false;
+      final revoke = operations.revoke(
+        treeUri: _safTreeUri,
+        release: () async {
+          expect(controller.currentState.isBusy, isFalse);
+          released = true;
+        },
+      );
+      expect(released, isFalse);
+      if (duringConfirmation) {
+        confirmation.complete(true);
+      } else {
+        io.existsResult.complete(false);
+      }
+      await running;
+      await revoke;
+      expect(runs, 0);
+      expect(operations.activeCount, 0);
+      expect(controller.currentState.hasRevokedPermission, isTrue);
+      expect(controller.currentState.canStart, isFalse);
+    });
+  }
   group('BatchConvertDirectoryScannerImpl', () {
     test('大目录扫描按 chunk 刷新进度，避免每个文件都触发 UI 更新', () async {
       final Directory tempDir = Directory.systemTemp.createTempSync(
@@ -95,7 +330,7 @@ void main() {
   group('BatchConvertPageController', () {
     test('文件导入去重并随目标格式和保存目录重算输出路径', () async {
       final String sourceRoot = p.join('batch_convert', 'lyrics');
-      final String saveRoot = p.join('batch_convert', 'exports');
+      final String saveRoot = p.absolute('batch_convert', 'exports');
       final _FakeBatchConvertInputPicker picker = _FakeBatchConvertInputPicker(
         files: <PickedFileHandle>[
           PickedFileHandle(name: 'a.lrc', path: p.join(sourceRoot, 'a.lrc')),
@@ -389,6 +624,226 @@ void main() {
         state.progressMessage.code,
         BatchConvertProgressMessageCode.conversionCancelled,
       );
+    });
+
+    test('预检期间拒绝改格式和导入，确认与执行仍使用同一目标', () async {
+      final _FakeBatchConvertInputPicker picker = _FakeBatchConvertInputPicker(
+        files: const <PickedFileHandle>[
+          PickedFileHandle(name: 'demo.lrc', path: r'D:\lyrics\demo.lrc'),
+        ],
+      );
+      final _GatedBatchConvertFileIo fileIo = _GatedBatchConvertFileIo();
+      FileSaveTarget? executedTarget;
+      LyricsFormat? executedFormat;
+      final ProviderContainer container = _createContainer(
+        picker: picker,
+        fileIo: fileIo,
+        useCase: _StubBatchConvertUseCase(
+          handler:
+              ({
+                required List<BatchConvertItem> items,
+                required LyricsFormat targetFormat,
+                LyricsConvertOptions? convertOptions,
+                bool allowOverwrite = false,
+                BatchConvertCancellationToken? cancellationToken,
+                BatchConvertProgressCallback? onProgress,
+              }) async {
+                executedTarget = items.single.target;
+                executedFormat = targetFormat;
+                return BatchConvertResult(
+                  successCount: 1,
+                  failureCount: 0,
+                  cancelled: false,
+                  logs: const <BatchConvertLogEntry>[],
+                );
+              },
+        ),
+      );
+      addTearDown(container.dispose);
+      final BatchConvertPageController controller = container.read(
+        batchConvertPageControllerProvider.notifier,
+      );
+      await controller.addFiles();
+      controller.updateTargetFormat(LyricsFormat.srt);
+      final FileSaveTarget plannedTarget = _readState(
+        container,
+      ).queueItems.single.target;
+
+      final Future<void> run = controller.startOrCancel();
+      await fileIo.existsStarted.future;
+      expect(_readState(container).isRunning, isTrue);
+      controller.updateTargetFormat(LyricsFormat.ass);
+      controller.toggleRecursive(true);
+      await controller.addFiles();
+      expect(_readState(container).targetFormat, LyricsFormat.srt);
+      expect(_readState(container).recursive, isFalse);
+      expect(_readState(container).queueItems, hasLength(1));
+
+      fileIo.existsResult.complete(false);
+      await run;
+      expect(executedFormat, LyricsFormat.srt);
+      expect(executedTarget, same(plannedTarget));
+      expect(
+        _readState(container).queueItems.single.target,
+        same(plannedTarget),
+      );
+    });
+
+    test('覆盖预检期间再次启动只取消当前任务而不创建第二次预检', () async {
+      final _GatedBatchConvertFileIo fileIo = _GatedBatchConvertFileIo();
+      final ProviderContainer container = _createContainer(
+        picker: _FakeBatchConvertInputPicker(
+          files: const <PickedFileHandle>[
+            PickedFileHandle(name: 'demo.lrc', path: r'D:\lyrics\demo.lrc'),
+          ],
+          saveRootDirectory: r'D:\exports',
+        ),
+        fileIo: fileIo,
+        useCase: _StubBatchConvertUseCase(
+          handler:
+              ({
+                required List<BatchConvertItem> items,
+                required LyricsFormat targetFormat,
+                LyricsConvertOptions? convertOptions,
+                bool allowOverwrite = false,
+                BatchConvertCancellationToken? cancellationToken,
+                BatchConvertProgressCallback? onProgress,
+              }) async {
+                fail('预检取消后不应启动转换 use case');
+              },
+        ),
+      );
+      addTearDown(container.dispose);
+      final BatchConvertPageController controller = container.read(
+        batchConvertPageControllerProvider.notifier,
+      );
+      await controller.addFiles();
+      await controller.selectSaveRootDirectory();
+      controller.updateTargetFormat(LyricsFormat.srt);
+
+      final Future<void> firstRun = controller.startOrCancel();
+      await fileIo.existsStarted.future;
+      await controller.startOrCancel();
+      fileIo.existsResult.complete(false);
+      await firstRun;
+
+      expect(fileIo.targetExistsCallCount, 1);
+      expect(_readState(container).taskPhase, BatchConvertTaskPhase.idle);
+      expect(_readState(container).runSummary, isNull);
+      expect(
+        _readState(container).progressMessage.code,
+        BatchConvertProgressMessageCode.conversionCancelled,
+      );
+    });
+
+    test('覆盖确认期间取消后，迟到确认不启动转换且取消文案结束', () async {
+      final confirmStarted = Completer<void>();
+      final confirmResult = Completer<bool>();
+      final container = _createContainer(
+        picker: _FakeBatchConvertInputPicker(
+          files: const <PickedFileHandle>[
+            PickedFileHandle(name: 'same.lrc', path: 'D:/lyrics/same.lrc'),
+          ],
+        ),
+        confirmOverwrite: (_) {
+          confirmStarted.complete();
+          return confirmResult.future;
+        },
+        useCase: _StubBatchConvertUseCase(
+          handler:
+              ({
+                required List<BatchConvertItem> items,
+                required LyricsFormat targetFormat,
+                LyricsConvertOptions? convertOptions,
+                bool allowOverwrite = false,
+                BatchConvertCancellationToken? cancellationToken,
+                BatchConvertProgressCallback? onProgress,
+              }) async => fail('确认期间取消后不应启动转换'),
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        batchConvertPageControllerProvider.notifier,
+      );
+      await controller.addFiles();
+      final run = controller.startOrCancel();
+      await confirmStarted.future;
+      await controller.startOrCancel();
+      expect(
+        _readState(container).progressMessage.code,
+        BatchConvertProgressMessageCode.cancellingConversion,
+      );
+      confirmResult.complete(true);
+      await run;
+
+      expect(_readState(container).taskPhase, BatchConvertTaskPhase.idle);
+      expect(_readState(container).runSummary, isNull);
+      expect(
+        _readState(container).progressMessage.code,
+        BatchConvertProgressMessageCode.conversionCancelled,
+      );
+    });
+
+    test('覆盖预检异常后可重新启动并完成转换', () async {
+      final fileIo = _GatedBatchConvertFileIo();
+      var runCount = 0;
+      final container = _createContainer(
+        picker: _FakeBatchConvertInputPicker(
+          files: const <PickedFileHandle>[
+            PickedFileHandle(name: 'demo.lrc', path: 'D:/lyrics/demo.lrc'),
+          ],
+          saveRootDirectory: 'D:/exports',
+        ),
+        fileIo: fileIo,
+        useCase: _StubBatchConvertUseCase(
+          handler:
+              ({
+                required List<BatchConvertItem> items,
+                required LyricsFormat targetFormat,
+                LyricsConvertOptions? convertOptions,
+                bool allowOverwrite = false,
+                BatchConvertCancellationToken? cancellationToken,
+                BatchConvertProgressCallback? onProgress,
+              }) async {
+                runCount += 1;
+                return BatchConvertResult(
+                  successCount: 1,
+                  failureCount: 0,
+                  cancelled: false,
+                  logs: const <BatchConvertLogEntry>[],
+                );
+              },
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(
+        batchConvertPageControllerProvider.notifier,
+      );
+      await controller.addFiles();
+      await controller.selectSaveRootDirectory();
+      fileIo.existsFailure = Exception('受控预检失败');
+      await controller.startOrCancel();
+      expect(runCount, 0);
+      expect(_readState(container).isBusy, isFalse);
+      expect(
+        _readState(container).progressMessage.code,
+        BatchConvertProgressMessageCode.conversionFailed,
+      );
+      expect(
+        _readState(container).pageErrorCode,
+        BatchConvertNoticeCode.conversionFailed,
+      );
+      expect(
+        _readState(container).errorMessage,
+        _readState(container).pageErrorDetail,
+      );
+
+      fileIo.existsFailure = null;
+      fileIo.existsResult.complete(false);
+      await controller.startOrCancel();
+      expect(runCount, 1);
+      expect(_readState(container).runSummary?.successCount, 1);
+      expect(_readState(container).errorMessage, isNull);
     });
 
     test('启动前发现源文件覆盖时先请求确认，拒绝后不运行', () async {
@@ -931,8 +1386,15 @@ void main() {
       await controller.addDirectories();
 
       final BatchConvertPageState state = _readState(container);
-      expect(state.errorMessage, startsWith('导入 SAF 目录失败'));
-      expect(state.notice?.code, BatchConvertNoticeCode.pageError);
+      expect(state.errorMessage, isNotEmpty);
+      expect(
+        state.pageErrorCode,
+        BatchConvertNoticeCode.importSafDirectoryFailed,
+      );
+      expect(
+        state.notice?.code,
+        BatchConvertNoticeCode.importSafDirectoryFailed,
+      );
       expect(state.queueItems, isEmpty);
     });
   });
@@ -1346,7 +1808,7 @@ void main() {
       // 安卓端不会回落到本地目录选择器，导入只走 SAF 树端口。
       expect(picker.directoryPickCount, 0);
       expect(picker.importTreePickCount, 3);
-      expect(treePort.listChildrenPageCalls, greaterThan(0));
+      expect(treePort.deliveredChunkCount, greaterThan(0));
       expect(
         state.progressMessage.code,
         BatchConvertProgressMessageCode.scanCompleted,
@@ -1460,9 +1922,11 @@ void main() {
 }
 
 ProviderContainer _createContainer({
+  AndroidSafTreeOperations? treeOperations,
   _FakeBatchConvertInputPicker? picker,
   _FakeBatchConvertDirectoryScanner? scanner,
   AndroidSafTreePort? safTreePort,
+  BatchConvertFileIo? fileIo,
   BatchConvertUseCase? useCase,
   AppPathOpener? pathOpener,
   AppCapability? capability,
@@ -1488,6 +1952,8 @@ ProviderContainer _createContainer({
       configRepositoryProvider.overrideWithValue(repository),
       batchConvertDependenciesProvider.overrideWithValue(
         BatchConvertDependencies(
+          androidSafTreeOperations:
+              treeOperations ?? AndroidSafTreeOperations(),
           capability: resolvedCapability,
           configRepository: repository,
           inputPicker: resolvedPicker,
@@ -1496,7 +1962,7 @@ ProviderContainer _createContainer({
             treePort: resolvedSafTreePort,
           ),
           // 单测全部走本地源与本地目标，直接用默认本地 IO 即可。
-          fileIo: const DefaultBatchConvertFileIo(),
+          fileIo: fileIo ?? const DefaultBatchConvertFileIo(),
           pathOpener: resolvedPathOpener,
           dragDropPort: const DragDropPortImpl(),
           openInOpenLyrics: openInOpenLyrics ?? (_) async {},
@@ -1528,7 +1994,7 @@ Widget _buildTestApp(
     container: container,
     child: MaterialApp(
       locale: locale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (BuildContext context, Widget? child) => MediaQuery(
         data: MediaQuery.of(
@@ -1874,41 +2340,30 @@ class _FakeLocalLyricsProvider implements LyricsLocalSourceProvider {
   }
 }
 
-/// 内存 SAF 目录树：只按 `listChildrenPage` 的契约分页返回，不触碰平台通道。
+/// 内存SAF目录树：按新目录流契约交付小块，不触碰平台通道。
 class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   _FakeAndroidSafTreePort({required this.childrenByUri});
 
   final Map<String, List<AndroidSafTreeEntry>> childrenByUri;
 
-  /// 每次分页只返回 1 条：强制走 `nextOffset` 续页分支。
-  ///
-  /// 真实端口对同一 limit 每次返回一致页大小，所以这里固定 1 条，不按 limit 收缩；
-  /// 否则续页会把剩余条目一次性返回，扫描的分页分支就验证不到。
+  /// 每次交付1条，确保消费者真的自动拉取后续块。
   static const int _pageSize = 1;
-  int listChildrenPageCalls = 0;
+  int deliveredChunkCount = 0;
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    listChildrenPageCalls += 1;
+    int chunkSize = 128,
+  }) async* {
     final List<AndroidSafTreeEntry> entries =
         childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
-    if (offset >= entries.length) {
-      return AndroidSafTreePage(
-        entries: const <AndroidSafTreeEntry>[],
-        nextOffset: null,
+    for (int offset = 0; offset < entries.length; offset += _pageSize) {
+      deliveredChunkCount += 1;
+      yield entries.sublist(
+        offset,
+        (offset + _pageSize).clamp(0, entries.length),
       );
     }
-    final int end = offset + _pageSize < entries.length
-        ? offset + _pageSize
-        : entries.length;
-    return AndroidSafTreePage(
-      entries: entries.sublist(offset, end),
-      nextOffset: end < entries.length ? end : null,
-    );
   }
 
   @override
@@ -1921,6 +2376,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
     // 目录选择必须由 picker 的替身完成：走到这里说明测试触碰了真实平台通道。
     throw StateError('测试不允许调用真实目录选择');
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}
@@ -1943,10 +2401,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
 /// 绕过注入直接调用平台能力，测试会立刻失败而不是弹出系统目录选择器。
 class _ThrowingAndroidSafTreePort implements AndroidSafTreePort {
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
+    int chunkSize = 128,
   }) {
     throw StateError('测试环境不允许访问真实 SAF 目录树');
   }
@@ -1960,6 +2417,9 @@ class _ThrowingAndroidSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) {
     throw StateError('测试环境不允许访问真实 SAF 目录树');
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) {
@@ -2019,6 +2479,35 @@ class _NoopLocalLyricsProvider implements LyricsLocalSourceProvider {
   }
 }
 
+class _GatedBatchConvertFileIo implements BatchConvertFileIo {
+  final Completer<void> existsStarted = Completer<void>();
+  final Completer<bool?> existsResult = Completer<bool?>();
+  int targetExistsCallCount = 0;
+  Exception? existsFailure;
+
+  @override
+  Future<bool?> targetExists(FileSaveTarget target) {
+    targetExistsCallCount += 1;
+    if (!existsStarted.isCompleted) existsStarted.complete();
+    if (existsFailure != null) return Future<bool?>.error(existsFailure!);
+    return existsResult.future;
+  }
+
+  @override
+  Future<Uint8List> readBytes(BatchConvertSource source) =>
+      throw UnsupportedError('该测试不读取源文件');
+
+  @override
+  Future<void> writeText({
+    required BatchConvertSource source,
+    required FileSaveTarget target,
+    required String text,
+    required bool allowOverwrite,
+  }) async {
+    throw UnsupportedError('该测试不写入目标文件');
+  }
+}
+
 class _FakePathOpener implements AppPathOpener {
   final List<String> openedFiles = <String>[];
   final List<String> openedDirectories = <String>[];
@@ -2044,10 +2533,16 @@ BatchConvertPageState _readState(ProviderContainer container) {
 /// 导入树会顺手成为保存根（生产行为：SAF 源必须有树内落点），后续 SAF 分支都依赖
 /// 这个状态；树端口与容器都注入内存替身，不会触碰平台通道。
 _SafFixture _createSafImportedContainer({
+  PickedBatchConvertSaveTree? saveTree,
+  AndroidSafTreeOperations? treeOperations,
+  BatchConvertFileIo? fileIo,
+  BatchConvertUseCase? useCase,
+  Future<bool> Function(BatchConvertOverwriteSummary)? confirmOverwrite,
   Future<void> Function(String lyricsPath)? openInOpenLyrics,
 }) {
   final _FakeBatchConvertInputPicker picker = _FakeBatchConvertInputPicker(
     importTree: (treeUri: _safTreeUri, treeLabel: '内部存储'),
+    saveTree: saveTree,
   );
   final _FakeAndroidSafTreePort treePort = _FakeAndroidSafTreePort(
     childrenByUri: <String, List<AndroidSafTreeEntry>>{
@@ -2067,6 +2562,10 @@ _SafFixture _createSafImportedContainer({
     container: _createContainer(
       picker: picker,
       safTreePort: treePort,
+      treeOperations: treeOperations,
+      fileIo: fileIo,
+      useCase: useCase,
+      confirmOverwrite: confirmOverwrite,
       capability: _mobileCapability(),
       pathOpener: pathOpener,
       openInOpenLyrics: openInOpenLyrics,
@@ -2092,25 +2591,15 @@ class _PausedPagingAndroidSafTreePort implements AndroidSafTreePort {
   final Completer<void> releaseSecondPage = Completer<void>();
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    if (offset == 0) {
-      return AndroidSafTreePage(
-        entries: childrenByUri[uri] ?? const <AndroidSafTreeEntry>[],
-        nextOffset: 1,
-      );
-    }
+    int chunkSize = 128,
+  }) async* {
+    yield childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
     if (!secondPageStarted.isCompleted) {
       secondPageStarted.complete();
     }
     await releaseSecondPage.future;
-    return AndroidSafTreePage(
-      entries: const <AndroidSafTreeEntry>[],
-      nextOffset: null,
-    );
   }
 
   @override
@@ -2123,6 +2612,9 @@ class _PausedPagingAndroidSafTreePort implements AndroidSafTreePort {
     // 目录选择必须由 picker 的替身完成：走到这里说明测试触碰了真实平台通道。
     throw StateError('测试不允许调用真实目录选择');
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}

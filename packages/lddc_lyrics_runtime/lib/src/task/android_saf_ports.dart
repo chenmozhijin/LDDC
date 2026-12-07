@@ -2,6 +2,15 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+/// 只有 provider 明确报告目录不存在时，保存预检才可按空目录处理。
+/// 权限、损坏响应及其他 IO 错误必须保留为失败，不能隐式允许覆盖。
+final class AndroidSafDirectoryNotFoundException implements Exception {
+  const AndroidSafDirectoryNotFoundException(this.uri);
+  final String uri;
+  @override
+  String toString() => 'SAF 目录不存在：$uri';
+}
+
 /// Android SAF 目录授权令牌。
 ///
 /// SAF 是 Android 的 Storage Access Framework。用户选择目录后，系统会给应用
@@ -52,21 +61,6 @@ class AndroidSafTreeEntry {
   final int? lastModifiedMs;
 }
 
-/// Android SAF 目录分页结果。
-///
-/// MethodChannel 传输大列表时会在 Kotlin、平台编解码层和 Dart 各保留
-/// 一份数据。分页后每次只传输固定数量的直接子项，避免超大单目录
-/// 瞬时占用过多内存。
-class AndroidSafTreePage {
-  AndroidSafTreePage({
-    required List<AndroidSafTreeEntry> entries,
-    required this.nextOffset,
-  }) : entries = List<AndroidSafTreeEntry>.unmodifiable(entries);
-
-  final List<AndroidSafTreeEntry> entries;
-  final int? nextOffset;
-}
-
 /// Android SAF 文档写入结果。
 class AndroidSafWriteDocumentResult {
   const AndroidSafWriteDocumentResult({
@@ -87,12 +81,16 @@ abstract interface class AndroidSafTreePort {
 
   Future<void> persistTreePermission(String uri);
 
+  /// 调用方先取消并等待使用该授权的作业清理完成，再释放系统持久授权。
+  Future<void> releaseTreePermission(String uri);
+
   Future<List<AndroidSafPersistedTree>> listPersistedTrees();
 
-  Future<AndroidSafTreePage> listChildrenPage({
+  /// 在同一个 provider cursor 上顺序读取有界分块，不向调用方暴露分页偏移。
+  /// 正常结束、异常或 await-for 提前退出都关闭本次会话；每块最多512条。
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
+    int chunkSize = 128,
   });
 
   /// 写入文档。

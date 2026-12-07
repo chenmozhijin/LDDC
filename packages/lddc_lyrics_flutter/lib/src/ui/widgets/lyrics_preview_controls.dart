@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
 import '../lyrics_ui_strings.dart';
@@ -79,6 +79,10 @@ final class LyricsOffsetStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool useMobileTapTargets =
+        Theme.of(context).platform == TargetPlatform.android ||
+        Theme.of(context).platform == TargetPlatform.iOS;
+    final double buttonExtent = useMobileTapTargets ? 48 : 28;
     return Listener(
       onPointerSignal: (PointerSignalEvent event) {
         if (event is! PointerScrollEvent) {
@@ -99,11 +103,17 @@ final class LyricsOffsetStepper extends StatelessWidget {
             Text('${labelText ?? strings.text(LyricsUiTextKey.offsetLabel)}:'),
             const SizedBox(width: 4),
             IconButton(
+              tooltip: strings.text(LyricsUiTextKey.offsetDecreaseTooltip),
               onPressed: () => onChanged(offsetMs - 100),
-              visualDensity: VisualDensity.compact,
+              visualDensity: useMobileTapTargets
+                  ? VisualDensity.standard
+                  : VisualDensity.compact,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              splashRadius: 16,
+              constraints: BoxConstraints.tightFor(
+                width: buttonExtent,
+                height: buttonExtent,
+              ),
+              splashRadius: buttonExtent / 2,
               icon: const Icon(Icons.remove_circle_outline),
             ),
             ConstrainedBox(
@@ -119,11 +129,17 @@ final class LyricsOffsetStepper extends StatelessWidget {
               ),
             ),
             IconButton(
+              tooltip: strings.text(LyricsUiTextKey.offsetIncreaseTooltip),
               onPressed: () => onChanged(offsetMs + 100),
-              visualDensity: VisualDensity.compact,
+              visualDensity: useMobileTapTargets
+                  ? VisualDensity.standard
+                  : VisualDensity.compact,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              splashRadius: 16,
+              constraints: BoxConstraints.tightFor(
+                width: buttonExtent,
+                height: buttonExtent,
+              ),
+              splashRadius: buttonExtent / 2,
               icon: const Icon(Icons.add_circle_outline),
             ),
           ],

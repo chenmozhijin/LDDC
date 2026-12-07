@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';

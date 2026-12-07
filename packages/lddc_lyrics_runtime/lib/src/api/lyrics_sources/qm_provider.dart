@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -400,10 +401,20 @@ class QmLyricsProvider
         module: module,
         param: param,
       );
+    } on RequestCancelledException {
+      // 取消是控制流，不包装成业务错误，避免触发来源回退或重新请求。
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } on LddcApiRequestException {
       rethrow;
-    } catch (error) {
-      throw LddcApiRequestException('QM API请求失败: $error');
+    } on Exception catch (error, stackTrace) {
+      // 保留协议与网络失败的原始诊断，编程错误直接交给调用方。
+      throw LddcApiRequestException(
+        'QM API请求失败: $error',
+        cause: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 

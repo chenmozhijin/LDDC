@@ -95,6 +95,7 @@ class DesktopFloatingEffectExecutor {
         refreshRate: state.config.refreshRate,
         actions: buildDesktopWindowActionSnapshot(state),
         infoBadge: buildDesktopLyricsInfoBadgeSnapshot(state),
+        appConfiguration: state.config.subWindowAppConfiguration,
       ),
       initialWindowRect: state.config.windowRect,
       sceneRef: state.lyricsRuntime.sceneRef,

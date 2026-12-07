@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart' show ValueChanged, VoidCallback;
 import 'package:tray_manager/tray_manager.dart';
@@ -96,11 +95,6 @@ final class TrayManagerDesktopTrayPort implements DesktopTrayPort {
   @override
   Future<void> showContextMenu() async {
     await trayManager.popUpContextMenu();
-  }
-
-  @override
-  Future<Rect?> getBounds() {
-    return trayManager.getBounds();
   }
 
   MenuItem _buildMenuItem(DesktopTrayMenuEntry entry) {

@@ -9,6 +9,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import hashlib
+import zipfile
+from unittest import mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -355,6 +358,261 @@ class QualityToolTests(unittest.TestCase):
         self.assertEqual(packager._metadata()["displayName"], metadata["displayName"])
         self.assertEqual(packager._metadata()["appId"], metadata["appId"])
 
+    def test_release_packager_debian_version_orders_prerelease_before_release(self) -> None:
+        packager = _load_release_packager()
+        self.assertEqual(packager.debian_package_version("1.2.3-alpha.1+7"), "1.2.3~alpha.1")
+        self.assertEqual(packager.debian_package_version("1.2.3"), "1.2.3")
+
+    def test_release_packager_provides_control_context_to_dpkg_shlibdeps(self) -> None:
+        packager = _load_release_packager()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            bundle = Path(temporary_directory) / "bundle"
+            bundle.mkdir()
+            executable = bundle / "lddc"
+            executable.write_bytes(b"\x7fELFtest")
+
+            def inspect_invocation(
+                command: list[str],
+                *,
+                cwd: Path,
+                capture_output: bool,
+                text: bool,
+            ) -> subprocess.CompletedProcess[str]:
+                control = cwd / "debian" / "control"
+                self.assertTrue(control.is_file())
+                self.assertIn("Package: LDDC", control.read_text(encoding="utf-8"))
+                self.assertIn("Depends: ${shlibs:Depends}", control.read_text(encoding="utf-8"))
+                self.assertEqual(command[0], "dpkg-shlibdeps")
+                self.assertIn(f"-e{executable}", command)
+                self.assertTrue(capture_output)
+                self.assertTrue(text)
+                return subprocess.CompletedProcess(
+                    command,
+                    0,
+                    stdout="shlibs:Depends=libc6 (>= 2.34)\n",
+                    stderr="",
+                )
+
+            with mock.patch.object(
+                packager.subprocess,
+                "run",
+                side_effect=inspect_invocation,
+            ):
+                dependencies = packager._linux_runtime_dependencies(bundle)
+
+        self.assertEqual(dependencies, "libc6 (>= 2.34)")
+
+    def test_release_packager_adds_elf_runtime_dependencies_to_deb_control(self) -> None:
+        packager = _load_release_packager()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            bundle = root / "bundle"
+            output = root / "output"
+            bundle.mkdir()
+            output.mkdir()
+            (bundle / "lddc").write_bytes(b"test executable")
+            captured_control: dict[str, str] = {}
+
+            def capture_deb_build(command: list[str]) -> None:
+                control_path = Path(command[-2]) / "DEBIAN" / "control"
+                captured_control["text"] = control_path.read_text(encoding="utf-8")
+
+            with (
+                mock.patch.object(
+                    packager,
+                    "_linux_runtime_dependencies",
+                    return_value="libc6 (>= 2.34), libstdc++6",
+                ),
+                mock.patch.object(packager, "_run", side_effect=capture_deb_build),
+                mock.patch.object(packager, "_verify_deb"),
+            ):
+                artifact = packager.package_linux_deb(bundle, "amd64", output)
+
+        self.assertEqual(artifact.name, "LDDC_0.10.0-alpha.1_amd64.deb")
+        self.assertIn("Version: 0.10.0~alpha.1", captured_control["text"])
+        self.assertIn("Depends: libc6 (>= 2.34), libstdc++6", captured_control["text"])
+
+    def test_android_release_verifier_uses_real_signatures_and_expected_certificate(self) -> None:
+        verifier_path = ROOT / "tool/test/verify_android_release_artifacts.py"
+        spec = importlib.util.spec_from_file_location("verify_android_release_artifacts", verifier_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"无法加载 Android 验签器: {verifier_path}")
+        verifier = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = verifier
+        spec.loader.exec_module(verifier)
+
+        sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+        if not sdk_root:
+            self.skipTest("当前环境未配置 Android SDK")
+        build_tools = Path(sdk_root) / "build-tools"
+        signer_candidates = sorted(
+            (*build_tools.glob("*/apksigner"), *build_tools.glob("*/apksigner.bat")),
+            key=lambda path: path.parent.name,
+        )
+        keytool = shutil.which("keytool")
+        jarsigner = shutil.which("jarsigner")
+        if not signer_candidates or keytool is None or jarsigner is None:
+            self.skipTest("缺少 apksigner、keytool 或 jarsigner")
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            keystore = root / "temporary-ci-test.jks"
+            password = "test-only-password"
+            generated = subprocess.run(
+                [
+                    keytool,
+                    "-genkeypair",
+                    "-noprompt",
+                    "-keystore",
+                    str(keystore),
+                    "-storetype",
+                    "JKS",
+                    "-storepass",
+                    password,
+                    "-keypass",
+                    password,
+                    "-alias",
+                    "test-ci",
+                    "-keyalg",
+                    "RSA",
+                    "-keysize",
+                    "2048",
+                    "-validity",
+                    "2",
+                    "-dname",
+                    "CN=LDDC temporary verifier test",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            exported = subprocess.run(
+                [
+                    keytool,
+                    "-exportcert",
+                    "-keystore",
+                    str(keystore),
+                    "-storepass",
+                    password,
+                    "-alias",
+                    "test-ci",
+                ],
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(exported.returncode, 0, exported.stderr.decode(errors="replace"))
+            fingerprint = hashlib.sha256(exported.stdout).hexdigest()
+
+            def make_apk(name: str, signed: bool = True) -> Path:
+                apk = root / name
+                with zipfile.ZipFile(apk, "w") as archive:
+                    archive.writestr("AndroidManifest.xml", b"test manifest")
+                    archive.writestr("classes.dex", b"test dex")
+                if signed:
+                    signed_apk = verifier.run_command(
+                        [
+                            str(signer_candidates[-1]),
+                            "sign",
+                            "--ks",
+                            str(keystore),
+                            "--ks-key-alias",
+                            "test-ci",
+                            "--ks-pass",
+                            f"pass:{password}",
+                            "--key-pass",
+                            f"pass:{password}",
+                            "--min-sdk-version",
+                            "21",
+                            str(apk),
+                        ]
+                    )
+                return apk
+
+            def make_aab(name: str, signed: bool = True) -> Path:
+                aab = root / name
+                with zipfile.ZipFile(aab, "w") as archive:
+                    archive.writestr("BundleConfig.pb", b"test bundle")
+                if signed:
+                    signed_aab = subprocess.run(
+                        [
+                            jarsigner,
+                            "-keystore",
+                            str(keystore),
+                            "-storetype",
+                            "JKS",
+                            "-storepass",
+                            password,
+                            "-keypass",
+                            password,
+                            str(aab),
+                            "test-ci",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(signed_aab.returncode, 0, signed_aab.stderr)
+                return aab
+
+            apk = make_apk("valid.apk")
+            aab = make_aab("valid.aab")
+            arguments = [
+                "--apksigner",
+                str(signer_candidates[-1]),
+                "--jarsigner",
+                jarsigner,
+                "--keytool",
+                keytool,
+                "--apk",
+                str(apk),
+                "--aab",
+                str(aab),
+                "--expected-certificate-sha256",
+                fingerprint,
+            ]
+            self.assertEqual(verifier.main(arguments), 0)
+            self.assertEqual(
+                verifier.main(arguments[:-1] + ["0" * 64]),
+                1,
+            )
+
+            unsigned_apk = make_apk("unsigned.apk", signed=False)
+            self.assertEqual(
+                verifier.main(
+                    arguments[: arguments.index("--apk") + 1]
+                    + [str(unsigned_apk)]
+                    + arguments[arguments.index("--apk") + 2 :]
+                ),
+                1,
+            )
+
+            unsigned_aab = make_aab("unsigned.aab", signed=False)
+            self.assertEqual(
+                verifier.main(
+                    arguments[: arguments.index("--aab") + 1]
+                    + [str(unsigned_aab)]
+                    + arguments[arguments.index("--aab") + 2 :]
+                ),
+                1,
+            )
+
+            tampered_aab = make_aab("tampered.aab")
+            with zipfile.ZipFile(tampered_aab, "a") as archive:
+                archive.writestr("tampered.txt", b"changed after signing")
+            self.assertEqual(
+                verifier.main(
+                    arguments[: arguments.index("--aab") + 1]
+                    + [str(tampered_aab)]
+                    + arguments[arguments.index("--aab") + 2 :]
+                ),
+                1,
+            )
+
+            with apk.open("ab") as handle:
+                handle.write(b"tampered")
+            self.assertEqual(verifier.main(arguments), 1)
+
     def test_release_packager_deb_layout_matches_python_install_semantics(self) -> None:
         """deb 的安装布局必须与 Python 版同形：/usr/lib/LDDC + /usr/bin/LDDC + 桌面项。
 
@@ -379,6 +637,34 @@ class QualityToolTests(unittest.TestCase):
 
         self.assertIn('plist.get("CFBundleExecutable")', source)
         self.assertNotIn('app / "Runner"', source)
+
+    def test_apple_deployment_targets_match_declared_build_floors(self) -> None:
+        ios_project = (ROOT / "lddc/ios/Runner.xcodeproj/project.pbxproj").read_text(
+            encoding="utf-8"
+        )
+        ios_podfile = (ROOT / "lddc/ios/Podfile").read_text(encoding="utf-8")
+        macos_project = (
+            ROOT / "lddc/macos/Runner.xcodeproj/project.pbxproj"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("platform :ios, '15.0'", ios_podfile)
+        self.assertEqual(
+            set(re.findall(r"IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);", ios_project)),
+            {"15.0"},
+        )
+        self.assertEqual(
+            set(re.findall(r"MACOSX_DEPLOYMENT_TARGET = ([^;]+);", macos_project)),
+            {"12.0"},
+        )
+        flutter_command = shutil.which("flutter")
+        if flutter_command is not None:
+            flutter_root = Path(flutter_command).resolve().parent.parent
+            flutter_migration = (
+                flutter_root
+                / "packages/flutter_tools/lib/src/macos/migrations/macos_deployment_target_migration.dart"
+            )
+            migration_source = flutter_migration.read_text(encoding="utf-8")
+            self.assertIn("MACOSX_DEPLOYMENT_TARGET = 12.0;", migration_source)
 
     def test_git_hygiene_requires_stable_major_action_tags(self) -> None:
         checker = _load_git_hygiene_checker()
@@ -697,7 +983,11 @@ class QualityToolTests(unittest.TestCase):
                 encoding="utf-8",
             )
             diff.write_text(
-                "+++ b/app/lib/example.dart\n@@ -0,0 +1,1 @@\n+return true;\n",
+                "diff --git a/app/lib/example.dart b/app/lib/example.dart\n"
+                "--- a/app/lib/example.dart\n"
+                "+++ b/app/lib/example.dart\n"
+                "@@ -0,0 +1,1 @@\n"
+                "+return true;\n",
                 encoding="utf-8",
             )
             result = subprocess.run(
@@ -716,6 +1006,97 @@ class QualityToolTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 0)
+
+    def test_coverage_checker_distinguishes_empty_missing_and_invalid_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lcov = root / "lcov.info"
+            empty_diff = root / "empty.diff"
+            invalid_diff = root / "invalid.diff"
+            missing_diff = root / "missing.diff"
+            lcov.write_text(
+                "SF:lib/example.dart\nDA:1,1\nend_of_record\n",
+                encoding="utf-8",
+            )
+            empty_diff.write_text("", encoding="utf-8")
+            invalid_diff.write_text("not a unified git diff\n", encoding="utf-8")
+
+            def run(diff: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "tool/check_coverage.py"),
+                        "--input",
+                        f"{lcov}=app",
+                        "--diff",
+                        str(diff),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+
+            accepted_empty = run(empty_diff)
+            rejected_invalid = run(invalid_diff)
+            rejected_missing = run(missing_diff)
+
+        self.assertEqual(accepted_empty.returncode, 0, accepted_empty.stderr)
+        self.assertNotEqual(rejected_invalid.returncode, 0)
+        self.assertIn("改动覆盖率 diff 格式无效", rejected_invalid.stderr)
+        self.assertNotIn("Traceback", rejected_invalid.stderr)
+        self.assertNotEqual(rejected_missing.returncode, 0)
+        self.assertIn("改动覆盖率输入不存在", rejected_missing.stderr)
+
+    def test_coverage_checker_rejects_truncated_patch_and_uncovered_new_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lcov = root / "lcov.info"
+            truncated_diff = root / "truncated.diff"
+            uncovered_diff = root / "uncovered.diff"
+            lcov.write_text(
+                "SF:lib/example.dart\nDA:1,1\nend_of_record\n",
+                encoding="utf-8",
+            )
+            truncated_diff.write_text(
+                "diff --git a/app/lib/example.dart b/app/lib/example.dart\n"
+                "index 1234567..89abcde 100644\n"
+                "--- a/app/lib/example.dart\n"
+                "+++ b/app/lib/example.dart\n"
+                "@@ -0,0 +1,1 @@\n",
+                encoding="utf-8",
+            )
+            uncovered_diff.write_text(
+                "diff --git a/app/lib/new_file.dart b/app/lib/new_file.dart\n"
+                "new file mode 100644\n"
+                "--- /dev/null\n"
+                "+++ b/app/lib/new_file.dart\n"
+                "@@ -0,0 +1,1 @@\n"
+                "+return true;\n",
+                encoding="utf-8",
+            )
+
+            def run(diff: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "tool/check_coverage.py"),
+                        "--input",
+                        f"{lcov}=app",
+                        "--diff",
+                        str(diff),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+
+            rejected_truncated = run(truncated_diff)
+            rejected_uncovered = run(uncovered_diff)
+
+        self.assertNotEqual(rejected_truncated.returncode, 0)
+        self.assertIn("diff 格式无效", rejected_truncated.stderr)
+        self.assertNotEqual(rejected_uncovered.returncode, 0)
+        self.assertIn("完全没有覆盖记录", rejected_uncovered.stderr)
 
     def test_integration_report_verifier_rejects_skipped_report(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -1037,6 +1418,28 @@ class QualityToolTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
+            process_mutation = json.loads(json.dumps(report))
+            process_mutation["resources"]["baseline"]["childProcessCount"] = 0
+            process_mutation["resources"]["final"]["childProcessCount"] = 1
+            process_mutation["resources"]["thresholds"]["childProcessCount"] = 0
+            scenario.write_text(json.dumps(process_mutation), encoding="utf-8")
+            rejected_process_leak = subprocess.run(
+                [
+                    sys.executable,
+                    str(verifier),
+                    "--directory",
+                    str(scenario_dir),
+                    "--profile",
+                    "platform",
+                    "--platform",
+                    "android",
+                    "--run-id",
+                    "native-quality-run",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
             scenario.write_text(json.dumps(report), encoding="utf-8")
             report["capabilities"]["resourceCleanup"]["evidence"] = []
             report["runner"]["nativeActionCount"] = 2
@@ -1065,6 +1468,88 @@ class QualityToolTests(unittest.TestCase):
             self.assertIn("resourceCleanup", rejected.stderr)
             self.assertNotEqual(rejected_resources.returncode, 0)
             self.assertIn("超过阈值", rejected_resources.stderr)
+            self.assertNotEqual(rejected_process_leak.returncode, 0)
+            self.assertIn("childProcessCount=1", rejected_process_leak.stderr)
+
+    def test_windows_hybrid_runner_records_only_its_owned_process_tree(self) -> None:
+        runner = (ROOT / "tool/test/run_windows_platform_tests.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Get-NativeProcessSnapshot", runner)
+        self.assertIn("Register-RunnerOwnedProcesses", runner)
+        self.assertIn("Stop-RemainingRunnerProcesses", runner)
+        self.assertIn(
+            '$payload.resources["final"]["childProcessCount"] = $FinalChildProcessCount',
+            runner,
+        )
+        self.assertNotIn(
+            '$payload.resources[$section]["childProcessCount"] = 0',
+            runner,
+        )
+        self.assertNotIn('Get-Process -Name "lddc" -ErrorAction SilentlyContinue\n  foreach', runner)
+
+    def test_windows_multi_window_smoke_has_a_bounded_owned_process_wait(self) -> None:
+        runner = (ROOT / "lddc/tool/run_windows_multi_window_smoke.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("[int]$ProcessTimeoutSeconds = 900", runner)
+        self.assertIn("$smokeProcess.WaitForExit($ProcessTimeoutSeconds * 1000)", runner)
+        self.assertIn("$smokeProcess.Kill($true)", runner)
+        self.assertIn("processTimedOut = $processTimedOut", runner)
+        self.assertIn("exceeded $ProcessTimeoutSeconds seconds", runner)
+
+    def test_windows_multi_window_smoke_isolates_child_profile(self) -> None:
+        runner = (ROOT / "lddc/tool/run_windows_multi_window_smoke.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('Join-Path $reportDirectory ("profile-" + [Guid]::NewGuid()', runner)
+        self.assertIn('$startInfo.Environment["APPDATA"] = Join-Path $profileDirectory "Roaming"', runner)
+        self.assertIn('$startInfo.Environment["LOCALAPPDATA"] = Join-Path $profileDirectory "Local"', runner)
+        self.assertIn("profileDirectory = $profileDirectory", runner)
+
+    def test_ci_requires_complete_coverage_and_artifact_signer_identity(self) -> None:
+        quality_workflow = (ROOT / ".github/workflows/code-quality.yml").read_text(
+            encoding="utf-8"
+        )
+        platform_workflow = (
+            ROOT / ".github/workflows/cross-platform-validation.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("packages/lddc_desktop_protocol/coverage/lcov.info", quality_workflow)
+        self.assertIn(
+            "--require-source-root packages/lddc_desktop_protocol/lib=packages/lddc_desktop_protocol/lib",
+            quality_workflow,
+        )
+        self.assertIn("--require-source-root lddc/lib=lddc/lib", quality_workflow)
+        self.assertIn("verify_android_release_artifacts.py", platform_workflow)
+        self.assertIn("EXPECTED_CERTIFICATE_SHA256", platform_workflow)
+        self.assertIn("release_verify_tests|Test signature verifier with temporary keys|", platform_workflow)
+        self.assertIn(
+            "steps.release_verify.outcome == 'success'",
+            platform_workflow,
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only owned process tree test")
+    def test_windows_process_cleanup_script_reaps_its_controlled_descendants(self) -> None:
+        powershell = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
+        if powershell is None:
+            self.skipTest("未找到 PowerShell")
+        result = subprocess.run(
+            [
+                powershell,
+                "-NoProfile",
+                "-File",
+                str(ROOT / "tool/test/test_windows_process_cleanup.ps1"),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode != 0 and "Get-CimInstance" in result.stderr:
+            self.skipTest("当前执行账户没有读取 Windows 进程父子关系的权限")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Windows owned-process cleanup passed", result.stdout)
 
     def test_native_normalizer_marks_unstarted_xcresult_as_not_exercised(self) -> None:
         normalizer = ROOT / "tool/test/normalize_integration_report.py"

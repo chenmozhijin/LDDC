@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import '../network/request_cancellation.dart';
 
+const int defaultHttpResponseBytes = 16 * 1024 * 1024;
+
 /// 共享 HTTP 请求模型。
 ///
 /// 各歌词源和翻译源只需要描述“要发什么请求”，真正的 IO/Web/占位实现由
@@ -15,19 +17,39 @@ class HttpTransportRequest {
     this.headers = const <String, String>{},
     this.queryParameters = const <String, String>{},
     this.body,
+    this.maxResponseBytes = defaultHttpResponseBytes,
     RequestCancellationToken? cancellationToken,
   }) : cancellationToken =
-           cancellationToken ?? RequestCancellationToken.current;
+           cancellationToken ?? RequestCancellationToken.current {
+    if (maxResponseBytes <= 0 || maxResponseBytes > 64 * 1024 * 1024) {
+      throw ArgumentError.value(
+        maxResponseBytes,
+        'maxResponseBytes',
+        '响应预算必须在1字节到64MiB之间',
+      );
+    }
+  }
 
   final String method;
   final Uri uri;
   final Duration timeout;
+
+  /// 接收流可见字节预算，IO自动解压时统计解压后正文，不能代替不可见的解压工作量限额。
+  final int maxResponseBytes;
 
   /// 当前请求的取消令牌；未显式传入时继承当前异步 Zone 的令牌。
   final RequestCancellationToken? cancellationToken;
   final Map<String, String> headers;
   final Map<String, String> queryParameters;
   final Uint8List? body;
+}
+
+/// 超限是明确的响应失败，不可缓存已接收的部分内容。
+final class HttpResponseTooLargeException implements Exception {
+  const HttpResponseTooLargeException(this.limit);
+  final int limit;
+  @override
+  String toString() => 'HTTP响应超过允许的字节数：$limit';
 }
 
 /// 共享 HTTP 响应模型。

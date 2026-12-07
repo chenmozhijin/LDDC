@@ -68,6 +68,65 @@ void main() {
       expect(changMusic.sendTimeSeconds, 12.5);
     });
 
+    test('chang_music 可选字符串字段接受缺省和 null，拒绝其他类型', () {
+      final DesktopChangMusicMessage missing =
+          codec.decodeClientMessage(<String, Object?>{
+                'task': 'chang_music',
+                'id': 7,
+                'duration': 180000,
+              })
+              as DesktopChangMusicMessage;
+      final DesktopChangMusicMessage explicitNull =
+          codec.decodeClientMessage(<String, Object?>{
+                'task': 'chang_music',
+                'id': 7,
+                'title': null,
+                'artist': null,
+                'album': null,
+                'path': null,
+                'duration': 180000,
+              })
+              as DesktopChangMusicMessage;
+
+      expect(missing.title, isNull);
+      expect(missing.path, isNull);
+      expect(explicitNull.artist, isNull);
+
+      for (final String field in <String>['title', 'artist', 'album', 'path']) {
+        expect(
+          () => codec.decodeClientMessage(<String, Object?>{
+            'task': 'chang_music',
+            'id': 7,
+            'duration': 180000,
+            field: 12,
+          }),
+          throwsFormatException,
+          reason: '字段 $field 不得把错误类型静默转换为空',
+        );
+      }
+    });
+
+    test('建连客户端名称和版本接受可选值并拒绝错误类型', () {
+      final DesktopHelloMessage hello =
+          codec.decodeClientMessage(<String, Object?>{
+                'task': 'new_desktop_lyrics_instance',
+                'available_tasks': <Object?>[],
+                'info': <String, Object?>{'name': null},
+              })
+              as DesktopHelloMessage;
+      expect(hello.clientInfo.name, isNull);
+      expect(hello.clientInfo.version, isNull);
+
+      expect(
+        () => codec.decodeClientMessage(<String, Object?>{
+          'task': 'new_desktop_lyrics_instance',
+          'available_tasks': <Object?>[],
+          'info': <String, Object?>{'name': 42},
+        }),
+        throwsFormatException,
+      );
+    });
+
     test('解析 create_panel 并保留宿主窗口句柄', () {
       final DesktopClientMessage message = codec.decodeClientMessage(
         <String, Object?>{

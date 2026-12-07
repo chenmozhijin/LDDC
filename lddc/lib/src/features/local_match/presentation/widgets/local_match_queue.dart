@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/i18n/i18n.dart';
@@ -143,13 +142,20 @@ class LocalMatchDesktopQueueList extends StatelessWidget {
     return ValueListenableBuilder<List<String>>(
       valueListenable: controller.queueOrderListenable,
       builder: (BuildContext context, List<String> order, Widget? child) {
+        // 列表行有展开状态，身份必须属于歌曲；索引一次建立，重排寻址保持 O(1)。
+        final indexes = <String, int>{
+          for (var i = 0; i < order.length; i++) order[i]: i,
+        };
         return ListView.separated(
           key: const ValueKey<String>('local_match_queue_list'),
           itemCount: order.length,
+          findItemIndexCallback: (Key key) =>
+              key is ValueKey<String> ? indexes[key.value] : null,
           scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (BuildContext context, int index) {
             return LocalMatchQueueRowCard(
+              key: ValueKey<String>(order[index]),
               itemId: order[index],
               controller: controller,
               desktopMode: true,
@@ -177,13 +183,19 @@ class LocalMatchMobileQueueList extends StatelessWidget {
     return ValueListenableBuilder<List<String>>(
       valueListenable: controller.queueOrderListenable,
       builder: (BuildContext context, List<String> order, Widget? child) {
+        final indexes = <String, int>{
+          for (var i = 0; i < order.length; i++) order[i]: i,
+        };
         return ListView.separated(
           key: const ValueKey<String>('local_match_queue_list'),
           itemCount: order.length,
+          findItemIndexCallback: (Key key) =>
+              key is ValueKey<String> ? indexes[key.value] : null,
           scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (BuildContext context, int index) {
             return LocalMatchQueueRowCard(
+              key: ValueKey<String>(order[index]),
               itemId: order[index],
               controller: controller,
               desktopMode: false,
@@ -336,8 +348,15 @@ class LocalMatchQueueRowCardState extends State<LocalMatchQueueRowCard> {
                                       key: ValueKey<String>(
                                         'local_match_row_more_${item.id}',
                                       ),
+                                      tooltip: context
+                                          .l10n
+                                          .localMatchQueueMoreActions,
                                       icon: const Icon(Icons.more_vert_rounded),
-                                      visualDensity: VisualDensity.compact,
+                                      constraints:
+                                          const BoxConstraints.tightFor(
+                                            width: 48,
+                                            height: 48,
+                                          ),
                                       onPressed: () async {
                                         controller.focusItem(item.id);
                                         await _showMobileRowActionsSheet(

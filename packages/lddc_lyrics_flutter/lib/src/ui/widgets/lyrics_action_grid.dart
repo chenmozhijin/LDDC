@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 歌词操作按钮网格：把一组动作按钮按可用宽度排成一到两列。
 ///

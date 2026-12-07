@@ -1,11 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc/src/platform/desktop/service_host/desktop_exit_guard.dart';
 import 'package:lddc/src/platform/desktop/service_host/desktop_floating_effect_executor.dart';
@@ -488,7 +489,7 @@ void main() {
 
 Widget _localizedHostApp() {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: const DesktopMainWindowHostPage(child: SizedBox.shrink()),
   );
@@ -633,9 +634,6 @@ class _FakeTrayPort implements DesktopTrayPort {
 
   @override
   Future<void> showContextMenu() async {}
-
-  @override
-  Future<Rect?> getBounds() async => null;
 
   @override
   Future<void> updateMenu(List<DesktopTrayMenuEntry> entries) async {}

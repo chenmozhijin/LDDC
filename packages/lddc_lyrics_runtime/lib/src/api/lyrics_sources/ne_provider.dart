@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -311,6 +312,8 @@ class NeLyricsProvider
         ? <({String key, String field})>[
             (key: 'orig', field: 'yrc'),
             (key: 'ts', field: 'tlyric'),
+            // ytlrc 与 YRC 共用行首时间轴，独立保留到显示和导出阶段。
+            (key: LyricsLanguageRegistry.neteaseYrcTranslation, field: 'ytlrc'),
             (key: 'roma', field: 'romalrc'),
             (key: 'orig_lrc', field: 'lrc'),
           ]
@@ -360,10 +363,20 @@ class NeLyricsProvider
   }) async {
     try {
       return await _requestExecutor(path: path, params: params);
+    } on RequestCancelledException {
+      // 取消是控制流，不包装成业务错误，避免触发来源回退或重新请求。
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } on LddcApiRequestException {
       rethrow;
-    } catch (error) {
-      throw LddcApiRequestException('NE API请求失败: $error');
+    } on Exception catch (error, stackTrace) {
+      // 保留协议与网络失败的原始诊断，编程错误直接交给调用方。
+      throw LddcApiRequestException(
+        'NE API请求失败: $error',
+        cause: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 

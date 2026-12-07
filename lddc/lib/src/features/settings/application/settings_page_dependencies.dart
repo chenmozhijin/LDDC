@@ -1,4 +1,5 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 import '../../../core/capability/capability.dart';
 import '../../../core/config/config.dart';
@@ -10,6 +11,11 @@ typedef SettingsConfigUpdater =
 
 typedef SettingsDirectoryPicker =
     Future<String?> Function({String? initialDirectory});
+typedef SettingsSaveRootAccessActivator = Future<bool> Function(String path);
+typedef SettingsSaveRootAccessCanceller = Future<void> Function();
+
+Future<bool> _defaultSaveRootAccessActivator(String _) async => true;
+Future<void> _defaultSaveRootAccessCanceller() async {}
 
 typedef SettingsDiagnosticsLogger =
     void Function({
@@ -22,9 +28,14 @@ typedef SettingsDiagnosticsLogger =
 class SettingsPageDependencies {
   const SettingsPageDependencies({
     required this.config,
+    required this.androidSafTreePort,
+    required this.androidSafTreeOperations,
     required this.capability,
     required this.updateConfig,
     required this.pickDirectory,
+    this.defaultSaveRootAuthorizationRequired = false,
+    this.activateSaveRootAccess = _defaultSaveRootAccessActivator,
+    this.cancelPreparedSaveRootAccess = _defaultSaveRootAccessCanceller,
     required this.openAssociationManager,
     required this.openLogDirectory,
     required this.clearCache,
@@ -32,9 +43,14 @@ class SettingsPageDependencies {
   });
 
   final AppConfig config;
+  final AndroidSafTreePort? androidSafTreePort;
+  final AndroidSafTreeOperations? androidSafTreeOperations;
   final AppCapability capability;
   final SettingsConfigUpdater updateConfig;
   final SettingsDirectoryPicker pickDirectory;
+  final bool defaultSaveRootAuthorizationRequired;
+  final SettingsSaveRootAccessActivator activateSaveRootAccess;
+  final SettingsSaveRootAccessCanceller cancelPreparedSaveRootAccess;
   final Future<void> Function() openAssociationManager;
   final Future<void> Function() openLogDirectory;
   final Future<void> Function() clearCache;

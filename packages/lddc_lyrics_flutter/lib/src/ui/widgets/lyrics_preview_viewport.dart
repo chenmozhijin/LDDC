@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 歌词预览文本视口：保留原始换行，不自动折行，并显示横纵滚动条。
 final class LyricsPreviewViewport extends StatefulWidget {

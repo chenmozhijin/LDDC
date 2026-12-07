@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/i18n/i18n.dart';
@@ -8,6 +7,7 @@ import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import '../../../../shared/ui/components/components.dart';
 import '../../application/batch_convert_page_controller.dart';
 import '../../application/batch_convert_page_state.dart';
+import '../batch_convert_notice_text.dart';
 import 'batch_convert_presentation_helpers.dart';
 
 // 队列组件只订阅列表展示所需的最小字段，具体转换状态仍由 controller 维护。
@@ -34,6 +34,8 @@ class BatchConvertQueueCard extends ConsumerWidget {
       LyricsFormat targetFormat,
       bool showErrorState,
       String? errorMessage,
+      BatchConvertNoticeCode? pageErrorCode,
+      String? pageErrorDetail,
       bool showEmptyState,
       bool isBusy,
     ) = ref.watch(
@@ -43,6 +45,8 @@ class BatchConvertQueueCard extends ConsumerWidget {
           state.targetFormat,
           state.showErrorState,
           state.errorMessage,
+          state.pageErrorCode,
+          state.pageErrorDetail,
           state.showEmptyState,
           state.isBusy,
         );
@@ -87,6 +91,8 @@ class BatchConvertQueueCard extends ConsumerWidget {
               queueLength: queueLength,
               showErrorState: showErrorState,
               errorMessage: errorMessage,
+              pageErrorCode: pageErrorCode,
+              pageErrorDetail: pageErrorDetail,
               showEmptyState: showEmptyState,
               isBusy: isBusy,
             ),
@@ -101,12 +107,18 @@ class BatchConvertQueueCard extends ConsumerWidget {
     required int queueLength,
     required bool showErrorState,
     required String? errorMessage,
+    required BatchConvertNoticeCode? pageErrorCode,
+    required String? pageErrorDetail,
     required bool showEmptyState,
     required bool isBusy,
   }) {
     if (showErrorState) {
       return ErrorState(
-        message: errorMessage ?? context.l10n.batchConvertPageErrorFallback,
+        message: batchConvertPageErrorText(
+          context,
+          code: pageErrorCode,
+          detail: pageErrorDetail ?? errorMessage,
+        ),
         retryLabel: context.l10n.batchConvertRetryImport,
       );
     }
@@ -224,7 +236,12 @@ class _QueueItemCard extends StatelessWidget {
                                         context,
                                         item.shortMessage!,
                                       ),
-                                      maxLines: 1,
+                                      maxLines:
+                                          item.status ==
+                                              BatchConvertQueueItemStatus
+                                                  .failure
+                                          ? 3
+                                          : 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: Theme.of(context)
                                           .textTheme

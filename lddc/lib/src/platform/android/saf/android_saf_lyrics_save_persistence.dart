@@ -1,193 +1,43 @@
 import 'dart:typed_data';
-
-import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
-/// 保存目标无法推导时抛出的异常（缺少保存根树 / 歌曲不在授权树内）。
-///
-/// 必须是 `Exception`：上层执行链只对 `Exception` 做结构化分类，
-/// 抛 `Error` 会逃过分类并让整批任务失去可解释的错误信息。
-class AndroidSafSaveTargetException implements Exception {
-  const AndroidSafSaveTargetException(this.failure, this.songPath);
-
-  final AndroidSafSaveTargetFailure failure;
-  final String? songPath;
-
-  @override
-  String toString() {
-    final String reason = switch (failure) {
-      AndroidSafSaveTargetFailure.missingSaveTree => '尚未选择保存根目录树',
-      AndroidSafSaveTargetFailure.songOutsideTree => '歌曲不在已授权的目录树内，无法推导保存位置',
-      AndroidSafSaveTargetFailure.unknownSongPath => '无法从歌曲路径推导保存位置',
-    };
-    final String path = songPath?.trim() ?? '';
-    return path.isEmpty ? '无法保存歌词：$reason' : '无法保存歌词：$reason（$path）';
-  }
-}
-
-/// 基于 Android SAF 树目录的歌词保存实现。
-///
-/// 保存目标统一表达为"目标授权树 + 树内相对目录"，由 [saveMode] 决定：
-/// - [LocalMatchSaveMode.song]：写到歌曲所在目录；
-/// - [LocalMatchSaveMode.mirror]：写到 [saveTreeUri] 并保留歌曲相对歌曲树的目录层级；
-/// - [LocalMatchSaveMode.specify]：扁平写到 [saveTreeUri] 根目录
-///   （默认值，保持搜索页"写所选树根"的既有行为）。
-///
-/// 目录的定位与创建由原生侧在授权树内逐级完成，这里只传相对目录名。
+/// SAF 持久化仅执行规划完成的树、层级和文件名，预检与保存不再重复命名。
 final class AndroidSafLyricsSavePersistence extends LyricsSavePersistencePort
     implements LyricsSaveExistencePort {
-  AndroidSafLyricsSavePersistence({
-    required AndroidSafTreePort treePort,
-    required this.treeUri,
-    required this.saveMode,
-    String? saveTreeUri,
-    String? treeLabel,
-    String? saveTreeLabel,
-  }) : _treePort = treePort,
-       _saveTreeUri = saveTreeUri,
-       _treeLabel = treeLabel ?? '',
-       _saveTreeLabel = saveTreeLabel ?? '';
-
+  const AndroidSafLyricsSavePersistence({required AndroidSafTreePort treePort})
+    : _treePort = treePort;
   final AndroidSafTreePort _treePort;
 
-  /// 歌曲所在授权树。
-  final String treeUri;
-  final LocalMatchSaveMode saveMode;
-  final String? _saveTreeUri;
-  final String? _treeLabel;
-  final String? _saveTreeLabel;
-
-  /// 目标目录 → 该目录下已存在的文件名。
-  ///
-  /// 按目录缓存：`skipExistingLyrics` 命中时每个目录只枚举一次，
-  /// 缓存容量与涉及目录数同阶，不随歌曲数线性增长。
-  final Map<String, Set<String>> _existingNamesByTarget =
-      <String, Set<String>>{};
-
-  @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
-    required Uint8List bytes,
-  }) async {
-    final AndroidSafSaveTarget target = _requireTarget(request);
-    final String fileName = _buildFileName(request);
-    final AndroidSafWriteDocumentResult result = await _treePort.writeDocument(
-      treeUri: target.treeUri,
-      directorySegments: target.directorySegments,
-      displayName: fileName,
-      mimeType: _resolveMimeType(request.lyricsFormat),
-      bytes: bytes,
-    );
-    (_existingNamesByTarget[_targetKey(target)] ??= <String>{}).add(
-      result.displayName,
-    );
-    return result.uri;
-  }
-
-  @override
-  String displayPathFor(LyricsSaveRequest request, String path) {
-    // 落点是 SAF 编码 URI，用户看不懂；这里用**已知的**授权树显示名与相对目录
-    // 拼出可读文本（同一套 resolveAndroidSafSaveTarget 推导，和真实写入一致），
-    // 展示层因此不需要再解析 URI。推导失败时退回真实路径，保证有内容可显示。
-    final AndroidSafSaveTarget? target = _resolveTargetOrNull(request);
-    if (target == null) {
-      return path;
-    }
-    return target.displayPathFor(_buildFileName(request));
-  }
-
-  @override
-  Future<bool> exists({required LyricsSaveRequest request}) async {
-    final AndroidSafSaveTarget? target = _resolveTargetOrNull(request);
-    if (target == null) {
-      // 目标不可推导时不能默认"已存在"，否则本应写入的歌词会被静默跳过；
-      // 目标缺失本身由启动前校验负责提示。
-      return false;
-    }
-    final String key = _targetKey(target);
-    final Set<String> names = _existingNamesByTarget[key] ??=
-        await _listDirectoryNames(target);
-    return names.contains(_buildFileName(request));
-  }
-
-  AndroidSafSaveTarget _requireTarget(LyricsSaveRequest request) {
-    final AndroidSafSaveTargetResult resolved = _resolve(request);
-    final AndroidSafSaveTarget? target = resolved.target;
-    if (target == null) {
-      throw AndroidSafSaveTargetException(
-        resolved.failure ?? AndroidSafSaveTargetFailure.unknownSongPath,
-        request.songInfo.path,
-      );
+  SafDocumentTarget _saf(FileSaveTarget target) {
+    if (target is! SafDocumentTarget ||
+        safDocumentIdOf(target.target.treeUri) == null ||
+        !target.target.directorySegments.every(isSafDirectorySegment)) {
+      throw ArgumentError.value(target, 'target', 'SAF 保存需要有效授权树目标');
     }
     return target;
   }
 
-  AndroidSafSaveTarget? _resolveTargetOrNull(LyricsSaveRequest request) {
-    return _resolve(request).target;
-  }
-
-  AndroidSafSaveTargetResult _resolve(LyricsSaveRequest request) {
-    return resolveAndroidSafSaveTarget(
-      saveMode: saveMode,
-      songPath: request.songInfo.path,
-      songTreeUri: treeUri,
-      saveTreeUri: _saveTreeUri,
-      songTreeLabel: _treeLabel,
-      saveTreeLabel: _saveTreeLabel,
+  @override
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
+    required Uint8List bytes,
+  }) async {
+    final destination = _saf(target);
+    final result = await _treePort.writeDocument(
+      treeUri: destination.target.treeUri,
+      directorySegments: destination.target.directorySegments,
+      displayName: destination.fileName,
+      mimeType: lyricsMimeTypeForName(destination.fileName),
+      bytes: bytes,
+    );
+    return LyricsSaveOutcome(
+      path: result.uri,
+      // provider 可能调整实际文件名，结果必须反映真实输出，不能沿用建议名称。
+      displayPath: destination.target.displayPathFor(result.displayName),
     );
   }
 
-  Future<Set<String>> _listDirectoryNames(AndroidSafSaveTarget target) async {
-    final String? directoryUri = safDirectoryUri(
-      treeUri: target.treeUri,
-      directorySegments: target.directorySegments,
-    );
-    if (directoryUri == null) {
-      return <String>{};
-    }
-    final Set<String> names = <String>{};
-    try {
-      int offset = 0;
-      while (true) {
-        final AndroidSafTreePage page = await _treePort.listChildrenPage(
-          uri: directoryUri,
-          offset: offset,
-          limit: 128,
-        );
-        for (final AndroidSafTreeEntry entry in page.entries) {
-          if (entry.isFile) {
-            names.add(entry.displayName);
-          }
-        }
-        final int? nextOffset = page.nextOffset;
-        if (nextOffset == null) {
-          return names;
-        }
-        offset = nextOffset;
-      }
-    } on Exception {
-      // mirror/specify 首次保存时目标目录还不存在，枚举会失败；此时按"没有任何
-      // 同名歌词"处理。真正写入失败仍由 saveBytes 报错，不会被这里吞掉。
-      return <String>{};
-    }
-  }
-
-  String _targetKey(AndroidSafSaveTarget target) {
-    return '${target.treeUri}#${target.directorySegments.join('/')}';
-  }
-
-  String _buildFileName(LyricsSaveRequest request) {
-    return LyricsPathTemplateFormatter.buildFileName(
-      fileNameFormat: request.resolvedFileNameFormat,
-      songInfo: request.songInfo,
-      lyricLangs: request.lyricLangs,
-    );
-  }
-
-  String _resolveMimeType(LyricsFormat format) {
-    // 复用运行时的歌词 MIME 映射（唯一一份实现）。注意不能随手给 `text/plain`：
-    // 原生 `createDocument` 会按 MIME 的规范扩展名补全文件名，真机实测把 `.lrc` 报成
-    // `text/plain` 会写出 `x.lrc.txt`（覆盖已有文件时不会，只有新建才会）。
-    return lyricsMimeTypeForName('lyrics${format.ext}');
-  }
+  @override
+  Future<bool> exists({required FileSaveTarget target}) =>
+      _saf(target).existsIn(_treePort);
 }

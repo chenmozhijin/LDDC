@@ -38,10 +38,16 @@ typedef RuntimeDatabasePathResolver = Future<String> Function();
 CacheStore createDefaultCacheStore({
   required RuntimeDatabasePathResolver databasePathResolver,
 }) {
+  String? databasePath;
   return PersistentCacheStore(
     executorFactory: () async {
-      final String databasePath = await databasePathResolver();
+      databasePath = await databasePathResolver();
       return createCacheExecutor(databasePath: databasePath);
+    },
+    corruptDatabaseRecovery: (Object corruption) async {
+      final path = databasePath ?? await databasePathResolver();
+      databasePath = path;
+      return replaceCorruptCacheExecutor(databasePath: path);
     },
   );
 }

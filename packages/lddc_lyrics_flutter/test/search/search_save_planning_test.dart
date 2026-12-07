@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
-import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  group('SearchPathFormatter', () {
+  group('搜索保存规划', () {
     test('占位符替换与非法字符转义生成当前平台完整保存路径', () {
       final SongInfo info = SongInfo(
         source: Source.qm,
@@ -14,17 +14,18 @@ void main() {
       );
 
       final String folder = p.join('root', 'Save', '%<artist>');
-      final String savePath = SearchPathFormatter.buildSavePath(
+      final String savePath = LyricsSavePlanner.planSearch(
         folder: folder,
-        fileNameFormat: '%<artist> - %<title> (%<id>) [%<langs>].lrc',
+        fileNameFormat: '%<artist> - %<title> (%<id>) [%<langs>]',
         songInfo: info,
         lyricLangs: const <String>['orig', 'ts'],
-      );
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+      ).displayPath;
 
       expect(
         savePath,
         p.normalize(
-          p.join(
+          p.absolute(
             'root',
             'Save',
             'Ar／tist／Second',
@@ -51,19 +52,20 @@ void main() {
         artist: SongArtist(<String>['Singer']),
       );
 
-      final String savePath = SearchPathFormatter.buildSavePath(
+      final String savePath = LyricsSavePlanner.planSearch(
         folder: 'lyrics',
-        fileNameFormat: '%<title> (%<id>).lrc',
+        fileNameFormat: '%<title> (%<id>)',
         songInfo: info,
         lyricLangs: const <String>['orig'],
-      );
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+      ).displayPath;
 
       expect(savePath, isNot(contains('%<id>')));
       expect(savePath, isNot(contains('(%<id>)')));
       expect(p.basename(savePath), 'OnlyTitle.lrc');
     });
 
-    test('buildFileName 会生成不含目录的建议文件名', () {
+    test('保存规划的文件名不含目录', () {
       final SongInfo info = SongInfo(
         source: Source.qm,
         id: 'A/01',
@@ -71,11 +73,13 @@ void main() {
         artist: SongArtist(<String>['Singer']),
       );
 
-      final String fileName = SearchPathFormatter.buildFileName(
-        fileNameFormat: '%<artist> - %<title> (%<id>).lrc',
+      final String fileName = LyricsSavePlanner.planSearch(
+        folder: 'lyrics',
+        fileNameFormat: '%<artist> - %<title> (%<id>)',
         songInfo: info,
         lyricLangs: const <String>['orig'],
-      );
+        lyricsFormat: LyricsFormat.lineByLineLrc,
+      ).fileName;
 
       expect(fileName, 'Singer - Title：01 (A／01).lrc');
       expect(fileName.contains(r'\'), isFalse);

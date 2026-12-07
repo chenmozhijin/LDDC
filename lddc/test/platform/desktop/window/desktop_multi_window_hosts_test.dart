@@ -72,6 +72,101 @@ void main() {
       expect(floatingWindow.showCount, 0);
     });
 
+    test('浮窗就绪失败会关闭已创建的窗口，并允许同实例重新创建', () async {
+      final failure = TimeoutException('受控浮窗就绪超时');
+      final failed = _FakeDesktopRemoteWindow(
+        windowId: 'failed-floating',
+        resultForMethod: (method, _) {
+          if (method == DesktopWindowMethodNames.floatingAwaitReady) {
+            throw failure;
+          }
+          return true;
+        },
+      );
+      final replacement = _FakeDesktopRemoteWindow(windowId: 'retry-floating');
+      final port = _FakeDesktopMultiWindowPort(
+        currentWindowRef: _FakeDesktopRemoteWindow(windowId: 'main'),
+        createdWindows: [failed, replacement],
+      );
+      final host = DesktopMultiWindowFloatingWindowHost(
+        sceneStore: DesktopInMemorySceneStore(),
+        lifecycleRegistry: lifecycle,
+        multiWindowPort: port,
+      );
+      addTearDown(host.dispose);
+      final snapshot = DesktopFloatingWindowSnapshot(
+        session: const DesktopFloatingSessionSnapshot.empty(),
+      );
+
+      await expectLater(
+        host.applyFloatingSnapshot(instanceId: 7, snapshot: snapshot),
+        throwsA(same(failure)),
+      );
+      expect(failed.requestCloseCount, 1);
+      expect(
+        lifecycle.currentRef(role: DesktopWindowRole.floating, instanceId: 7),
+        isNull,
+      );
+
+      await host.applyFloatingSnapshot(instanceId: 7, snapshot: snapshot);
+      expect(port.createdArguments, hasLength(2));
+      expect(
+        replacement.invocations.map((call) => call.method),
+        contains(DesktopWindowMethodNames.floatingApplyContent),
+      );
+    });
+
+    test('浮窗就绪和关闭均失败时保留原错误，由下一次操作清理旧窗口', () async {
+      final failure = StateError('受控浮窗配置失败');
+      final closeGate = Completer<void>();
+      final failed = _FakeDesktopRemoteWindow(
+        windowId: 'not-ready-floating',
+        closeCompleter: closeGate,
+        resultForMethod: (method, _) {
+          if (method == DesktopWindowMethodNames.floatingAwaitReady) {
+            throw failure;
+          }
+          return true;
+        },
+      );
+      final replacement = _FakeDesktopRemoteWindow(windowId: 'ready-floating');
+      final port = _FakeDesktopMultiWindowPort(
+        currentWindowRef: _FakeDesktopRemoteWindow(windowId: 'main'),
+        createdWindows: [failed, replacement],
+      );
+      final host = DesktopMultiWindowFloatingWindowHost(
+        sceneStore: DesktopInMemorySceneStore(),
+        lifecycleRegistry: lifecycle,
+        multiWindowPort: port,
+        channelOperationTimeout: const Duration(milliseconds: 50),
+      );
+      addTearDown(host.dispose);
+      addTearDown(() {
+        if (!closeGate.isCompleted) closeGate.complete();
+      });
+      final snapshot = DesktopFloatingWindowSnapshot(
+        session: const DesktopFloatingSessionSnapshot.empty(),
+      );
+
+      await expectLater(
+        host.applyFloatingSnapshot(instanceId: 7, snapshot: snapshot),
+        throwsA(same(failure)),
+      );
+      expect(failed.requestCloseCount, 1);
+      expect(
+        lifecycle.currentRef(role: DesktopWindowRole.floating, instanceId: 7),
+        isNull,
+      );
+      closeGate.complete();
+
+      await host.applyFloatingSnapshot(instanceId: 7, snapshot: snapshot);
+      expect(failed.requestCloseCount, 2);
+      expect(failed.invocations.map((call) => call.method), [
+        DesktopWindowMethodNames.floatingAwaitReady,
+      ]);
+      expect(port.createdArguments, hasLength(2));
+    });
+
     test('原子发送内容，锚点保持独立高频消息', () async {
       final _FakeDesktopRemoteWindow mainWindow = _FakeDesktopRemoteWindow(
         windowId: '3',
@@ -198,6 +293,173 @@ void main() {
 
       expect(handled, isTrue);
     });
+
+    test('dispose 超时隔离中间窗口并允许显式重试剩余句柄', () async {
+      final _FakeDesktopRemoteWindow mainWindow = _FakeDesktopRemoteWindow(
+        windowId: 'dispose-main',
+      );
+      final Completer<void> closeGate = Completer<void>();
+      final _FakeDesktopRemoteWindow firstWindow = _FakeDesktopRemoteWindow(
+        windowId: 'dispose-first',
+      );
+      final _FakeDesktopRemoteWindow blockedWindow = _FakeDesktopRemoteWindow(
+        windowId: 'dispose-blocked',
+        closeCompleter: closeGate,
+      );
+      final _FakeDesktopRemoteWindow lastWindow = _FakeDesktopRemoteWindow(
+        windowId: 'dispose-last',
+      );
+      final DesktopMultiWindowFloatingWindowHost host =
+          DesktopMultiWindowFloatingWindowHost(
+            sceneStore: DesktopInMemorySceneStore(),
+            lifecycleRegistry: lifecycle,
+            multiWindowPort: _FakeDesktopMultiWindowPort(
+              currentWindowRef: mainWindow,
+              createdWindows: <_FakeDesktopRemoteWindow>[
+                firstWindow,
+                blockedWindow,
+                lastWindow,
+              ],
+            ),
+            channelOperationTimeout: const Duration(milliseconds: 50),
+          );
+
+      for (final int instanceId in <int>[1, 2, 3]) {
+        await host.applyFloatingSnapshot(
+          instanceId: instanceId,
+          snapshot: DesktopFloatingWindowSnapshot(
+            session: const DesktopFloatingSessionSnapshot.empty(),
+          ),
+        );
+      }
+
+      final Future<void> firstDispose = host.dispose();
+      final Future<void> concurrentDispose = host.dispose();
+      expect(identical(firstDispose, concurrentDispose), isTrue);
+      await expectLater(firstDispose, throwsA(isA<TimeoutException>()));
+      expect(firstWindow.requestCloseCount, 1);
+      expect(blockedWindow.requestCloseCount, 1);
+      expect(lastWindow.requestCloseCount, 1);
+
+      closeGate.complete();
+      await host.dispose();
+
+      expect(firstWindow.requestCloseCount, 1);
+      expect(blockedWindow.requestCloseCount, 2);
+      expect(lastWindow.requestCloseCount, 1);
+      expect(
+        lifecycle.currentRef(role: DesktopWindowRole.floating, instanceId: 1),
+        isNull,
+      );
+      expect(
+        lifecycle.currentRef(role: DesktopWindowRole.floating, instanceId: 2),
+        isNull,
+      );
+      expect(
+        lifecycle.currentRef(role: DesktopWindowRole.floating, instanceId: 3),
+        isNull,
+      );
+    });
+
+    test('dispose 等待创建中的浮窗完成迟到窗口关闭', () async {
+      final _FakeDesktopRemoteWindow mainWindow = _FakeDesktopRemoteWindow(
+        windowId: 'late-main',
+      );
+      final Completer<void> readyGate = Completer<void>();
+      final _FakeDesktopRemoteWindow floatingWindow = _FakeDesktopRemoteWindow(
+        windowId: 'late-floating',
+        resultForMethod: (String method, Object? arguments) {
+          if (method == DesktopWindowMethodNames.floatingAwaitReady) {
+            return readyGate.future.then<Object?>((_) => true);
+          }
+          return true;
+        },
+      );
+      final DesktopMultiWindowFloatingWindowHost host =
+          DesktopMultiWindowFloatingWindowHost(
+            sceneStore: DesktopInMemorySceneStore(),
+            lifecycleRegistry: lifecycle,
+            multiWindowPort: _FakeDesktopMultiWindowPort(
+              currentWindowRef: mainWindow,
+              createdWindows: <_FakeDesktopRemoteWindow>[floatingWindow],
+            ),
+            channelOperationTimeout: const Duration(milliseconds: 100),
+            windowReadyTimeout: const Duration(seconds: 1),
+          );
+      final Future<void> applying = host.applyFloatingSnapshot(
+        instanceId: 9,
+        snapshot: DesktopFloatingWindowSnapshot(
+          session: const DesktopFloatingSessionSnapshot.empty(),
+        ),
+      );
+      await _pumpUntil(
+        () => floatingWindow.invocations.any(
+          (_Invocation call) =>
+              call.method == DesktopWindowMethodNames.floatingAwaitReady,
+        ),
+      );
+
+      bool disposeCompleted = false;
+      final Future<void> disposing = host.dispose().then((_) {
+        disposeCompleted = true;
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(disposeCompleted, isFalse);
+
+      readyGate.complete();
+      await expectLater(applying, throwsA(isA<StateError>()));
+      await disposing;
+
+      expect(floatingWindow.requestCloseCount, 1);
+      expect(
+        lifecycle.currentRef(role: DesktopWindowRole.floating, instanceId: 9),
+        isNull,
+      );
+    });
+
+    test('同实例重新创建等待旧浮窗关闭，重复销毁只发送一次关闭', () async {
+      final closeGate = Completer<void>();
+      final first = _FakeDesktopRemoteWindow(
+        windowId: 'first-floating',
+        closeCompleter: closeGate,
+      );
+      final replacement = _FakeDesktopRemoteWindow(windowId: 'second-floating');
+      final port = _FakeDesktopMultiWindowPort(
+        currentWindowRef: _FakeDesktopRemoteWindow(windowId: 'main'),
+        createdWindows: [first, replacement],
+      );
+      final host = DesktopMultiWindowFloatingWindowHost(
+        sceneStore: DesktopInMemorySceneStore(),
+        lifecycleRegistry: lifecycle,
+        multiWindowPort: port,
+      );
+      addTearDown(host.dispose);
+      addTearDown(() {
+        if (!closeGate.isCompleted) closeGate.complete();
+      });
+      final snapshot = DesktopFloatingWindowSnapshot(
+        session: const DesktopFloatingSessionSnapshot.empty(),
+      );
+      await host.applyFloatingSnapshot(instanceId: 7, snapshot: snapshot);
+      final closing = host.destroyFloatingWindow(instanceId: 7);
+      final repeatedClose = host.destroyFloatingWindow(instanceId: 7);
+      final applying = host.applyFloatingSnapshot(
+        instanceId: 7,
+        snapshot: snapshot,
+      );
+      expect(closing, same(repeatedClose));
+      expect(first.requestCloseCount, 1);
+      expect(port.createdArguments, hasLength(1));
+
+      closeGate.complete();
+      await closing;
+      await applying;
+      expect(port.createdArguments, hasLength(2));
+      expect(
+        replacement.invocations.map((call) => call.method),
+        contains(DesktopWindowMethodNames.floatingApplyContent),
+      );
+    });
   });
 
   group('WindowsEmbeddedPanelWindowHost', () {
@@ -277,6 +539,55 @@ void main() {
       expect(payload.contentRevision, 1);
       expect(payload.sceneRef?.sceneId, '1:2');
       expect(payload.sceneBytes, isNotEmpty);
+    });
+
+    test('Panel 会将新的应用配置 revision 同步到子 engine', () async {
+      final _PanelHarness harness = _PanelHarness(lifecycle: lifecycle);
+      addTearDown(harness.host.dispose);
+      await harness.host.createPanel(
+        instanceId: 4,
+        panelId: 5,
+        hostWindowId: 2004,
+        initialSnapshot: DesktopPanelWindowSnapshot(
+          session: DesktopPanelSessionSnapshot(
+            appConfiguration: const DesktopWindowAppConfiguration(
+              revision: 1,
+              localeTag: 'en',
+              themeMode: 'auto',
+            ),
+          ),
+          anchor: const DesktopPanelAnchorSnapshot(),
+        ),
+      );
+      harness.channel.invocations.clear();
+
+      await harness.host.syncPanelSnapshot(
+        instanceId: 4,
+        panelIds: const <int>[5],
+        snapshot: DesktopPanelWindowSnapshot(
+          session: DesktopPanelSessionSnapshot(
+            appConfiguration: const DesktopWindowAppConfiguration(
+              revision: 2,
+              localeTag: 'ja',
+              themeMode: 'dark',
+            ),
+          ),
+          anchor: const DesktopPanelAnchorSnapshot(),
+        ),
+      );
+
+      expect(
+        harness.channel.invocations.map(
+          (_ChannelInvocation call) => call.method,
+        ),
+        <String>[DesktopWindowMethodNames.panelApplyContent],
+      );
+      final DesktopPanelContentPayload payload =
+          DesktopWindowPayloadCodec.decodePanelContentPayload(
+            harness.channel.invocations.single.arguments,
+          );
+      expect(payload.session.appConfiguration.revision, 2);
+      expect(payload.session.appConfiguration.localeTag, 'ja');
     });
 
     test('Panel action 使用唯一异步 handler 并返回真实结果', () async {
@@ -428,6 +739,75 @@ void main() {
 
       destroyGate.complete();
       await Future.wait(<Future<void>>[firstDispose, secondDispose]);
+      expect(shell.disposed, isTrue);
+    });
+
+    test('dispose 保留失败 Panel 并在其他关闭后允许重试', () async {
+      final _FakeEmbeddedPanelShellPort shell = _FakeEmbeddedPanelShellPort()
+        ..destroyFailurePanelIds.add(2);
+      final _PanelHarness harness = _PanelHarness(
+        lifecycle: lifecycle,
+        panelShell: shell,
+      );
+      final WindowsEmbeddedPanelWindowHost host = harness.host;
+
+      for (final int panelId in <int>[1, 2, 3]) {
+        await host.createPanel(
+          instanceId: 20,
+          panelId: panelId,
+          hostWindowId: 9020,
+        );
+      }
+
+      await expectLater(host.dispose(), throwsA(isA<StateError>()));
+      expect(shell.disposed, isFalse);
+      expect(shell.destroyRequests, <({int instanceId, int panelId})>[
+        (instanceId: 20, panelId: 1),
+        (instanceId: 20, panelId: 2),
+        (instanceId: 20, panelId: 3),
+      ]);
+
+      shell.destroyFailurePanelIds.clear();
+      await host.dispose();
+
+      expect(shell.destroyRequests, <({int instanceId, int panelId})>[
+        (instanceId: 20, panelId: 1),
+        (instanceId: 20, panelId: 2),
+        (instanceId: 20, panelId: 3),
+        (instanceId: 20, panelId: 2),
+      ]);
+      expect(shell.disposed, isTrue);
+    });
+
+    test('dispose 等待未完成的创建并关闭迟到 Panel', () async {
+      final Completer<void> createGate = Completer<void>();
+      final _FakeEmbeddedPanelShellPort shell = _FakeEmbeddedPanelShellPort()
+        ..createCompleter = createGate;
+      final _PanelHarness harness = _PanelHarness(
+        lifecycle: lifecycle,
+        panelShell: shell,
+      );
+      final Future<void> creating = harness.host.createPanel(
+        instanceId: 21,
+        panelId: 4,
+        hostWindowId: 9021,
+      );
+      await _pumpUntil(() => shell.createRequests.isNotEmpty);
+
+      bool disposeCompleted = false;
+      final Future<void> disposing = harness.host.dispose().then(
+        (_) => disposeCompleted = true,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(disposeCompleted, isFalse);
+
+      createGate.complete();
+      await expectLater(creating, throwsA(isA<StateError>()));
+      await disposing;
+
+      expect(shell.destroyRequests, <({int instanceId, int panelId})>[
+        (instanceId: 21, panelId: 4),
+      ]);
       expect(shell.disposed, isTrue);
     });
   });
@@ -679,12 +1059,14 @@ class _FakeEmbeddedPanelShellPort implements DesktopWindowsPanelShellPort {
   _FakeEmbeddedPanelShellPort({this.emitRuntimeReady = true});
 
   final bool emitRuntimeReady;
+  Completer<void>? createCompleter;
   Map<String, _FakeEmbeddedPanelMethodChannel> channels =
       <String, _FakeEmbeddedPanelMethodChannel>{};
   final List<DesktopPanelCreateRequest> createRequests =
       <DesktopPanelCreateRequest>[];
   final List<({int instanceId, int panelId})> destroyRequests =
       <({int instanceId, int panelId})>[];
+  final Set<int> destroyFailurePanelIds = <int>{};
   final List<bool> visibilityRequests = <bool>[];
   Completer<void>? destroyCompleter;
   int nextSurfaceRevision = 1;
@@ -700,6 +1082,7 @@ class _FakeEmbeddedPanelShellPort implements DesktopWindowsPanelShellPort {
     required DesktopPanelCreateRequest request,
   }) async {
     createRequests.add(request);
+    await createCompleter?.future;
     if (emitRuntimeReady) {
       await channels[request.channelName]!
           .emit(DesktopWindowMethodNames.panelRuntimeReady, <String, Object?>{
@@ -747,6 +1130,9 @@ class _FakeEmbeddedPanelShellPort implements DesktopWindowsPanelShellPort {
     required int panelId,
   }) async {
     destroyRequests.add((instanceId: instanceId, panelId: panelId));
+    if (destroyFailurePanelIds.contains(panelId)) {
+      throw StateError('panel $panelId destroy failed');
+    }
     await destroyCompleter?.future;
   }
 }
@@ -831,7 +1217,11 @@ class _FakeDesktopMultiWindowPort implements DesktopMultiWindowPort {
 }
 
 class _FakeDesktopRemoteWindow implements DesktopRemoteWindowPort {
-  _FakeDesktopRemoteWindow({required this.windowId, this.resultForMethod});
+  _FakeDesktopRemoteWindow({
+    required this.windowId,
+    this.resultForMethod,
+    this.closeCompleter,
+  });
 
   @override
   Object? get arguments => null;
@@ -840,6 +1230,7 @@ class _FakeDesktopRemoteWindow implements DesktopRemoteWindowPort {
   final String windowId;
   final FutureOr<Object?> Function(String method, Object? arguments)?
   resultForMethod;
+  final Completer<void>? closeCompleter;
   DesktopRemoteWindowMethodHandler? _handler;
   int showCount = 0;
   int hideCount = 0;
@@ -856,6 +1247,7 @@ class _FakeDesktopRemoteWindow implements DesktopRemoteWindowPort {
   @override
   Future<void> requestClose() async {
     requestCloseCount += 1;
+    await closeCompleter?.future;
   }
 
   @override

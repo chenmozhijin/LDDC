@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:file_selector/file_selector.dart' as selector;
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,9 @@ void main() {
   const MethodChannel androidChannel = MethodChannel(
     'lddc/android_search_file_test',
   );
+  const MethodChannel androidSafContentChannel = MethodChannel(
+    'lddc/android_saf_content_test',
+  );
 
   setUp(() {
     debugDefaultTargetPlatformOverride = null;
@@ -23,6 +27,8 @@ void main() {
         .setMockMethodCallHandler(iosChannel, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(androidChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(androidSafContentChannel, null);
   });
 
   tearDown(() {
@@ -30,6 +36,8 @@ void main() {
         .setMockMethodCallHandler(iosChannel, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(androidChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(androidSafContentChannel, null);
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -238,12 +246,18 @@ void main() {
           .setMockMethodCallHandler(androidChannel, (MethodCall call) async {
             receivedCall = call;
             return <String, Object?>{
-              'name': 'picked.mp3',
               'identifier': 'content://media/external/audio/media/42',
             };
           });
+      MethodCall? metadataCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(androidSafContentChannel, (call) async {
+            metadataCall = call;
+            return 'picked.mp3';
+          });
       final AppFilePickerImpl picker = AppFilePickerImpl(
         androidSearchFileChannel: androidChannel,
+        androidSafContentChannel: androidSafContentChannel,
       );
 
       final PickedAudioFileHandle? file = await picker.pickAudioFile(
@@ -257,6 +271,8 @@ void main() {
       expect(file?.name, 'picked.mp3');
       expect(file?.identifier, 'content://media/external/audio/media/42');
       expect(file?.targetPath, 'content://media/external/audio/media/42');
+      expect(metadataCall?.method, 'queryDisplayName');
+      expect(metadataCall?.arguments, {'uri': file?.identifier});
     });
 
     test('Android 保存文本时透传字节和 mimeType', () async {
@@ -265,7 +281,17 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(androidChannel, (MethodCall call) async {
             receivedCall = call;
-            // 原生在持有授权时查回了所在相对目录与文件名：界面只该看到这个可读文本。
+            return <String, Object?>{
+              'uri': 'content://documents/document/lyrics.json',
+              'displayName': 'lyrics.json',
+            };
+          });
+      MethodCall? writeCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(androidSafContentChannel, (
+            MethodCall call,
+          ) async {
+            writeCall = call;
             return <String, Object?>{
               'uri': 'content://documents/document/lyrics.json',
               'displayName': 'lyrics.json',
@@ -273,6 +299,7 @@ void main() {
           });
       final AppFilePickerImpl picker = AppFilePickerImpl(
         androidSearchFileChannel: androidChannel,
+        androidSafContentChannel: androidSafContentChannel,
       );
 
       final SavedTextFileResult? saveResult = await picker.saveTextFile(
@@ -294,14 +321,61 @@ void main() {
         'content://tree/primary%3ADocuments',
       );
       expect(arguments['mimeType'], 'application/json');
-      expect(arguments['bytes'], isA<Uint8List>());
+      expect(arguments.containsKey('bytes'), isFalse);
+      expect(writeCall?.method, 'writePickedDocument');
+      expect(writeCall?.arguments, <String, Object?>{
+        'uri': 'content://documents/document/lyrics.json',
+        'bytes': Uint8List.fromList(utf8.encode('{"demo":true}')),
+        'fileName': 'lyrics.json',
+      });
+    });
+
+    test('Android 取消文件选择器后不触发 SAF 后台写入', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            androidChannel,
+            (MethodCall call) async => null,
+          );
+      var writeCount = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(androidSafContentChannel, (
+            MethodCall call,
+          ) async {
+            writeCount++;
+            return <String, Object?>{
+              'uri': 'content://documents/document/unused.lrc',
+              'displayName': 'unused.lrc',
+            };
+          });
+      final AppFilePickerImpl picker = AppFilePickerImpl(
+        androidSearchFileChannel: androidChannel,
+        androidSafContentChannel: androidSafContentChannel,
+      );
+
+      final SavedTextFileResult? result = await picker.saveTextFile(
+        fileName: 'unused.lrc',
+        text: '[00:00.00]unused',
+        allowedExtensions: const <String>['lrc'],
+      );
+
+      expect(result, isNull);
+      expect(writeCount, 0);
     });
 
     test('Android 保存结果缺少显示名时退回 URI 文本', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(androidChannel, (MethodCall call) async {
-            // 老设备/第三方 provider 查不到 DISPLAY_NAME 时的降级路径。
+            return <String, Object?>{
+              'uri': 'content://documents/document/lyrics.json',
+              'displayName': 'lyrics.json',
+            };
+          });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(androidSafContentChannel, (
+            MethodCall call,
+          ) async {
             return <String, Object?>{
               'uri': 'content://documents/document/lyrics.json',
               'displayName': '   ',
@@ -309,6 +383,7 @@ void main() {
           });
       final AppFilePickerImpl picker = AppFilePickerImpl(
         androidSearchFileChannel: androidChannel,
+        androidSafContentChannel: androidSafContentChannel,
       );
 
       final SavedTextFileResult? saveResult = await picker.saveTextFile(
@@ -326,8 +401,19 @@ void main() {
     test('Android 保存 LRC 时使用专用 MIME 并保留扩展名', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       MethodCall? receivedCall;
+      MethodCall? selectionCall;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(androidChannel, (MethodCall call) async {
+            selectionCall = call;
+            return <String, Object?>{
+              'uri': 'content://documents/document/lyrics.lrc',
+              'displayName': 'lyrics.lrc',
+            };
+          });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(androidSafContentChannel, (
+            MethodCall call,
+          ) async {
             receivedCall = call;
             return <String, Object?>{
               'uri': 'content://documents/document/lyrics.lrc',
@@ -336,6 +422,7 @@ void main() {
           });
       final AppFilePickerImpl picker = AppFilePickerImpl(
         androidSearchFileChannel: androidChannel,
+        androidSafContentChannel: androidSafContentChannel,
       );
 
       await picker.saveTextFile(
@@ -346,8 +433,18 @@ void main() {
 
       final Map<Object?, Object?> arguments =
           receivedCall?.arguments as Map<Object?, Object?>;
+      expect(receivedCall?.method, 'writePickedDocument');
+      expect(selectionCall?.method, 'saveTextFile');
+      expect(
+        (selectionCall?.arguments as Map)['mimeType'],
+        'application/x-lrc',
+      );
+      expect((selectionCall?.arguments as Map).containsKey('bytes'), isFalse);
       expect(arguments['fileName'], 'lyrics.lrc');
-      expect(arguments['mimeType'], 'application/x-lrc');
+      expect(
+        arguments['bytes'],
+        Uint8List.fromList(utf8.encode('[00:00.00]Hello LDDC')),
+      );
     });
 
     test('iOS 通过 MethodChannel 选择原文件并映射 fd 信息', () async {
@@ -420,6 +517,10 @@ void main() {
       );
 
       expect(receivedCall?.method, 'openAudioFileForWrite');
+      expect(receivedCall?.arguments, <String, Object?>{
+        'identifier': 'file:///private/var/mobile/demo/picked.m4a',
+        'path': '/private/var/mobile/demo/picked.m4a',
+      });
       expect(writable.fileDescriptor, 43);
       expect(writable.canWrite, isTrue);
     });

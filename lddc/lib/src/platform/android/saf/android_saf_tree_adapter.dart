@@ -6,21 +6,27 @@ export 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart'
     show
         AndroidSafPersistedTree,
         AndroidSafTreeEntry,
-        AndroidSafTreePage,
         AndroidSafTreePort,
         AndroidSafTreeToken,
         AndroidSafWriteDocumentResult;
 
 /// 通过 MethodChannel 调用 Android SAF 目录能力。
 class AndroidSafTreeAdapter implements AndroidSafTreePort {
-  const AndroidSafTreeAdapter({MethodChannel? channel})
-    : _channel = channel ?? _defaultChannel;
+  const AndroidSafTreeAdapter({
+    MethodChannel? channel,
+    MethodChannel? contentChannel,
+  }) : _channel = channel ?? _defaultChannel,
+       _contentChannel = contentChannel ?? _defaultContentChannel;
 
   static const MethodChannel _defaultChannel = MethodChannel(
     'lddc/android_saf_tree',
   );
 
   final MethodChannel _channel;
+  static const _defaultContentChannel = MethodChannel(
+    'lddc/android_saf_content',
+  );
+  final MethodChannel _contentChannel;
 
   @override
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) async {
@@ -35,10 +41,12 @@ class AndroidSafTreeAdapter implements AndroidSafTreePort {
     if (uriRaw is! String || uriRaw.trim().isEmpty) {
       throw StateError('Android SAF 目录选择失败：uri 字段缺失');
     }
-    return AndroidSafTreeToken(
-      uri: uriRaw,
-      displayName: result['displayName'] as String?,
+    // picker 回调只返回授权 URI，显示名查询在共享 SAF 后台队列完成。
+    final name = await _contentChannel.invokeMethod<String>(
+      'queryDisplayName',
+      <String, Object?>{'uri': uriRaw, 'tree': true},
     );
+    return AndroidSafTreeToken(uri: uriRaw, displayName: name);
   }
 
   @override
@@ -61,28 +69,62 @@ class AndroidSafTreeAdapter implements AndroidSafTreePort {
   }
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Future<void> releaseTreePermission(String uri) => _channel.invokeMethod<void>(
+    'releaseTreePermission',
+    <String, Object?>{'uri': uri},
+  );
+
+  @override
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    final Map<Object?, Object?>? result = await _channel
-        .invokeMapMethod<Object?, Object?>(
-          'listChildrenPage',
-          <String, Object?>{'uri': uri, 'offset': offset, 'limit': limit},
+    int chunkSize = 128,
+  }) async* {
+    if (chunkSize < 1 || chunkSize > 512) {
+      throw RangeError.range(chunkSize, 1, 512, 'chunkSize');
+    }
+    final int? session;
+    try {
+      session = await _channel.invokeMethod<int>(
+        'openDirectory',
+        <String, Object?>{'uri': uri},
+      );
+    } on PlatformException catch (error) {
+      if (error.code == 'file_not_found') {
+        throw AndroidSafDirectoryNotFoundException(uri);
+      }
+      rethrow;
+    }
+    if (session == null || session <= 0) {
+      throw StateError('Android SAF 目录会话缺少有效标识');
+    }
+    bool failed = false;
+    try {
+      while (true) {
+        final entries = await _channel.invokeListMethod<Object?>(
+          'nextDirectoryChunk',
+          <String, Object?>{'session': session, 'limit': chunkSize},
         );
-    if (result == null) {
-      throw StateError('Android SAF 目录分页失败：返回结果为空');
+        if (entries == null) break;
+        if (entries.length > chunkSize) {
+          throw StateError('Android SAF 目录分块超过请求上限');
+        }
+        yield List<AndroidSafTreeEntry>.unmodifiable(
+          entries.map(_parseTreeEntry),
+        );
+      }
+    } catch (_) {
+      failed = true;
+      rethrow;
+    } finally {
+      // await-for 的 break/return 同样执行这里；清理错误不能覆盖原始读取错误。
+      try {
+        await _channel.invokeMethod<void>('closeDirectory', {
+          'session': session,
+        });
+      } catch (_) {
+        if (!failed) rethrow;
+      }
     }
-    final Object? entriesRaw = result['entries'];
-    if (entriesRaw is! List) {
-      throw StateError('Android SAF 目录分页 entries 字段类型错误');
-    }
-    final int? nextOffset = _nonNegativeInt(result['nextOffset'], 'nextOffset');
-    return AndroidSafTreePage(
-      entries: entriesRaw.map(_parseTreeEntry).toList(growable: false),
-      nextOffset: nextOffset,
-    );
   }
 
   @override

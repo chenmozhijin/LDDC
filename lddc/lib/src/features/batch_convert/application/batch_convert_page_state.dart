@@ -3,9 +3,14 @@ import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 
 enum BatchConvertNoticeCode {
+  safPermissionRevoked,
   selectedFilesUnavailable,
   importFilesCompleted,
-  pageError,
+  importFilesFailed,
+  selectDirectoryFailed,
+  importSafDirectoryFailed,
+  scanDirectoryFailed,
+  scanFailed,
   droppedNoAccessibleFiles,
   selectSaveRootFailed,
   emptyQueue,
@@ -119,7 +124,7 @@ class BatchConvertQueueItem {
   final BatchConvertSource source;
 
   /// 写目标：本地文件路径或 SAF 授权树内的新文档。
-  final BatchConvertTarget target;
+  final FileSaveTarget target;
 
   /// 目标落点的可读文本，与 use case 日志同源。
   final String targetDisplayPath;
@@ -129,7 +134,7 @@ class BatchConvertQueueItem {
   final BatchConvertProgressMessage? shortMessage;
 
   BatchConvertQueueItem copyWith({
-    BatchConvertTarget? target,
+    FileSaveTarget? target,
     String? targetDisplayPath,
     BatchConvertQueueItemStatus? status,
     BatchConvertProgressMessage? shortMessage,
@@ -163,6 +168,9 @@ class BatchConvertPageState {
     required this.runSummary,
     required this.selectedItemId,
     required this.notice,
+    this.pageErrorCode,
+    this.pageErrorDetail,
+    this.hasRevokedPermission = false,
   });
 
   final List<BatchConvertQueueItem> queueItems;
@@ -180,14 +188,19 @@ class BatchConvertPageState {
   final BatchConvertRunSummary? runSummary;
   final String? selectedItemId;
   final BatchConvertNotice? notice;
+  final BatchConvertNoticeCode? pageErrorCode;
+  final String? pageErrorDetail;
+  final bool hasRevokedPermission;
 
   bool get isScanning => taskPhase == BatchConvertTaskPhase.scanning;
   bool get isRunning => taskPhase == BatchConvertTaskPhase.running;
   bool get isBusy => isScanning || isRunning;
   bool get hasQueue => queueItems.isNotEmpty;
-  bool get canStart => !isBusy && queueItems.isNotEmpty;
+  bool get canStart =>
+      !isBusy && queueItems.isNotEmpty && !hasRevokedPermission;
   bool get hasPageError =>
-      errorMessage != null && errorMessage!.trim().isNotEmpty;
+      pageErrorCode != null ||
+      (errorMessage != null && errorMessage!.trim().isNotEmpty);
   bool get showEmptyState => !isBusy && queueItems.isEmpty && !hasPageError;
   bool get showErrorState => !isBusy && queueItems.isEmpty && hasPageError;
   bool get showPartialSuccess =>
@@ -237,6 +250,10 @@ class BatchConvertPageState {
     bool clearSelectedItemId = false,
     BatchConvertNotice? notice,
     bool clearNotice = false,
+    BatchConvertNoticeCode? pageErrorCode,
+    String? pageErrorDetail,
+    bool clearPageError = false,
+    bool? hasRevokedPermission,
   }) {
     return BatchConvertPageState(
       queueItems: queueItems ?? this.queueItems,
@@ -255,6 +272,13 @@ class BatchConvertPageState {
           ? null
           : (selectedItemId ?? this.selectedItemId),
       notice: clearNotice ? null : (notice ?? this.notice),
+      pageErrorCode: clearPageError
+          ? null
+          : (pageErrorCode ?? this.pageErrorCode),
+      pageErrorDetail: clearPageError
+          ? null
+          : (pageErrorDetail ?? this.pageErrorDetail),
+      hasRevokedPermission: hasRevokedPermission ?? this.hasRevokedPermission,
     );
   }
 
@@ -272,6 +296,8 @@ class BatchConvertPageState {
       runSummary: null,
       selectedItemId: null,
       notice: null,
+      pageErrorCode: null,
+      pageErrorDetail: null,
     );
   }
 }

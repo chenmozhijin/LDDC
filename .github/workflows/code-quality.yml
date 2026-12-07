@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: 3.47.3
+  FLUTTER_VERSION: '3.50.2'
 
 jobs:
   static-and-unit:
@@ -80,7 +80,10 @@ jobs:
         id: desktop_protocol_tests
         continue-on-error: true
         working-directory: packages/lddc_desktop_protocol
-        run: dart test test
+        run: |
+          mkdir -p reports coverage
+          dart test test --branch-coverage --coverage-path=coverage/lcov.info \
+            --file-reporter=json:reports/tests.jsonl
 
       - name: Prove replacement tests reject controlled faults
         id: sensitivity_tests
@@ -153,6 +156,9 @@ jobs:
             --input packages/lddc_desktop_lyrics/reports/tests.jsonl \
             --output packages/lddc_desktop_lyrics/reports/tests.xml
           python tool/test/json_report_to_junit.py \
+            --input packages/lddc_desktop_protocol/reports/tests.jsonl \
+            --output packages/lddc_desktop_protocol/reports/tests.xml
+          python tool/test/json_report_to_junit.py \
             --input lddc/reports/tests.jsonl \
             --output lddc/reports/tests.xml
 
@@ -179,9 +185,12 @@ jobs:
             --require-source-root packages/lddc_desktop_lyrics/lib=packages/lddc_desktop_lyrics/lib \
             --threshold-config tool/coverage_thresholds.json --scope lddc_desktop_lyrics
           python tool/check_coverage.py \
+            --input packages/lddc_desktop_protocol/coverage/lcov.info=packages/lddc_desktop_protocol \
+            --require-source-root packages/lddc_desktop_protocol/lib=packages/lddc_desktop_protocol/lib \
+            --threshold-config tool/coverage_thresholds.json --scope lddc_desktop_protocol
+          python tool/check_coverage.py \
             --input lddc/coverage/lcov.info=lddc \
-            --require-source-root lddc/lib/src/core=lddc/lib/src/core \
-            --require-source-root lddc/lib/src/features=lddc/lib/src/features \
+            --require-source-root lddc/lib=lddc/lib \
             --threshold-config tool/coverage_thresholds.json --scope application
 
       - name: Build changed-lines diff
@@ -216,6 +225,7 @@ jobs:
             --input packages/lddc_lyrics_runtime/coverage/lcov.info=packages/lddc_lyrics_runtime \
             --input packages/lddc_lyrics_flutter/coverage/lcov.info=packages/lddc_lyrics_flutter \
             --input packages/lddc_desktop_lyrics/coverage/lcov.info=packages/lddc_desktop_lyrics \
+            --input packages/lddc_desktop_protocol/coverage/lcov.info=packages/lddc_desktop_protocol \
             --input lddc/coverage/lcov.info=lddc \
             --diff build/changed.diff \
             --threshold-config tool/coverage_thresholds.json

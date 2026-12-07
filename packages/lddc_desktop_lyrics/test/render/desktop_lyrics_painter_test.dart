@@ -416,7 +416,7 @@ void main() {
       expect(lateFrame.leftLines.last.opacity, closeTo(0.75, 0.0001));
     });
 
-    test('浮窗 painter 会输出真实非透明像素并在结束后释放缓存', () async {
+    test('浮窗逐字高亮在实际像素中同时绘制已播和未播颜色', () async {
       final DesktopFloatingPainterFrame frame = compiler.buildFloatingFrame(
         plan: DesktopFloatingRenderPlan(
           leftTracks: <DesktopRenderTrackPlan>[
@@ -474,15 +474,16 @@ void main() {
         format: ui.ImageByteFormat.rawRgba,
       );
       final Uint8List bytes = pixels!.buffer.asUint8List();
-      bool hasVisiblePixel = false;
-      for (int index = 3; index < bytes.length; index += 4) {
-        if (bytes[index] != 0) {
-          hasVisiblePixel = true;
-          break;
-        }
+      bool hasPlayedPixel = false;
+      bool hasUnplayedPixel = false;
+      for (int index = 0; index < bytes.length; index += 4) {
+        if (bytes[index + 3] == 0) continue;
+        hasPlayedPixel |= bytes[index + 2] > bytes[index];
+        hasUnplayedPixel |= bytes[index] > bytes[index + 2];
       }
 
-      expect(hasVisiblePixel, isTrue);
+      expect(hasPlayedPixel, isTrue);
+      expect(hasUnplayedPixel, isTrue);
     });
   });
 }

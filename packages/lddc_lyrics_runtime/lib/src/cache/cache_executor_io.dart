@@ -18,3 +18,20 @@ Future<QueryExecutor> createCacheExecutorImpl({String? databasePath}) async {
   }
   return NativeDatabase.createInBackground(dbFile);
 }
+
+Future<QueryExecutor> replaceCorruptCacheExecutorImpl({
+  required String databasePath,
+}) async {
+  final String path = databasePath.trim();
+  if (path.isEmpty) {
+    throw ArgumentError('IO 平台重建缓存时必须提供 databasePath');
+  }
+  // 只删除宿主明确传入的可重建缓存库及其 SQLite sidecar。
+  for (final suffix in ['', '-wal', '-shm']) {
+    final file = File('$path$suffix');
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+  return createCacheExecutorImpl(databasePath: path);
+}

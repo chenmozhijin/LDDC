@@ -160,6 +160,7 @@ void main() {
       final LocalMatchSavePlan plan = coordinator.buildAndroidSavePlan(
         _song(path: _nestedSongUri),
         options,
+        safRelativePath: 'Album/a.mp3',
       );
 
       expect(options.selectedLangs, const <String>['orig']);
@@ -181,11 +182,12 @@ void main() {
           androidSaveTreeUri: _saveTreeUri,
           androidSaveTreeLabel: 'Lyrics',
         ),
+        safRelativePath: 'Album/a.mp3',
       );
 
       expect(plan.blocker, LocalMatchSavePlanBlocker.none);
       expect(plan.targetPath, startsWith('Lyrics/'));
-      expect(plan.targetPath, contains('Singer - Song'));
+      expect(plan.targetPath, 'Lyrics/a.lrc');
     });
 
     test('Android 无法推导保存位置时给出阻塞而不是静默写树根', () {
@@ -209,6 +211,7 @@ void main() {
       final LocalMatchSavePlan plan = coordinator.buildAndroidSavePlan(
         _song(path: _nestedSongUri),
         _previewOptions(saveMode: LocalMatchSaveMode.mirror),
+        safRelativePath: 'Album/a.mp3',
       );
 
       expect(plan.blocker, LocalMatchSavePlanBlocker.needsSaveRoot);

@@ -10,7 +10,6 @@ export 'src/search/search_batch_save_lyrics_usecase.dart';
 export 'src/search/search_batch_save_models.dart';
 export 'src/search/search_dependencies.dart';
 export 'src/search/search_lyrics_selector_models.dart';
-export 'src/search/search_path_formatter.dart';
 export 'src/search/search_result_interaction_controller.dart';
 export 'src/search/search_source_descriptor.dart';
 export 'src/search/search_workflow_controller.dart';

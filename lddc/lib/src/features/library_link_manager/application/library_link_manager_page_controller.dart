@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import '../../../core/library_link/library_link.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
-import '../presentation/library_link_manager_dependencies.dart';
+import 'library_link_manager_dependencies.dart';
 import 'library_link_manager_page_state.dart';
 import 'library_link_manager_usecase.dart';
 
@@ -36,6 +36,7 @@ class LibraryLinkManagerPageController
   StreamSubscription<void>? _changesSubscription;
   Timer? _searchDebounceTimer;
   bool _initialized = false;
+  Future<void>? _initializing;
   bool _pendingRefresh = false;
   bool _windowLoadInFlight = false;
   Set<int> _requestedChunkIndexes = <int>{};
@@ -65,31 +66,56 @@ class LibraryLinkManagerPageController
     return LibraryLinkManagerPageState.initial();
   }
 
-  Future<void> initialize() async {
-    if (_initialized) {
-      return;
-    }
-    _initialized = true;
-    await _repository.initialize();
-    if (!_isCurrent) {
-      return;
-    }
-    _changesSubscription = _repository.watchChanges(emitCurrent: true).listen((
-      _,
-    ) {
-      if (state.busy) {
-        _pendingRefresh = true;
-        return;
-      }
-      unawaited(refreshForIndex(_lastAnchorIndex));
+  Future<void> initialize() {
+    if (_initialized || !_isCurrent) return Future<void>.value();
+    // 同时初始化共享一个 Future；只有订阅建立成功才提交 initialized，失败允许重试。
+    return _initializing ??= _initialize().whenComplete(() {
+      _initializing = null;
     });
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await _repository.initialize();
+      if (!_isCurrent) return;
+      _changesSubscription = _repository
+          .watchChanges(emitCurrent: true)
+          .listen(
+            (_) {
+              if (state.busy) {
+                _pendingRefresh = true;
+                return;
+              }
+              unawaited(refreshForIndex(_lastAnchorIndex));
+            },
+            onError: (Object error) {
+              if (_isCurrent) _showInitializationFailure(error);
+            },
+          );
+      _initialized = true;
+    } catch (error) {
+      if (_isCurrent) _showInitializationFailure(error);
+    }
+  }
+
+  void _showInitializationFailure(Object error) {
+    state = state.copyWith(
+      loading: false,
+      notice: LibraryLinkManagerNotice(
+        code: LibraryLinkManagerNoticeCode.loadFailed,
+        detail: error.toString(),
+      ),
+    );
   }
 
   Future<void> returnToSettings() {
     return _dependencies.returnToSettings();
   }
 
-  Future<void> refresh() => refreshForIndex(_lastAnchorIndex);
+  Future<void> refresh() async {
+    await initialize();
+    if (_initialized && _isCurrent) await refreshForIndex(_lastAnchorIndex);
+  }
 
   Future<void> refreshForIndex(int index, {String? searchText}) async {
     final int generation = ++_loadGeneration;

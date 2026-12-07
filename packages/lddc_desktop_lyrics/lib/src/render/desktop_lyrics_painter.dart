@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/desktop_style_models.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -805,20 +805,24 @@ class DesktopFloatingLyricsPainter extends CustomPainter {
           frame.rightLines,
         ]) {
       for (final DesktopLyricsPainterLine line in group) {
-        final double drawX = _linePainter.resolveFloatingDrawX(
-          line: line,
-          viewportWidth: size.width,
-        );
-        preparedLines.add(
-          _DesktopPreparedPaintLine(
+        // 与 Python 版一致，透明的并行行仍占同样的高度。跳过它的位图
+        // 准备与绘制，保留下面各行的位置。
+        if (line.opacity > 0) {
+          final double drawX = _linePainter.resolveFloatingDrawX(
             line: line,
-            origin: Offset(drawX, currentY),
-            familyKey: _linePainter.buildPictureFamilyKey(line: line),
-            estimatedVariantBytes: _linePainter.estimatePictureBytesForLine(
-              line,
+            viewportWidth: size.width,
+          );
+          preparedLines.add(
+            _DesktopPreparedPaintLine(
+              line: line,
+              origin: Offset(drawX, currentY),
+              familyKey: _linePainter.buildPictureFamilyKey(line: line),
+              estimatedVariantBytes: _linePainter.estimatePictureBytesForLine(
+                line,
+              ),
             ),
-          ),
-        );
+          );
+        }
         currentY += line.visualLine.height * layoutEngine.lineSpacingRatio;
       }
     }

@@ -2,7 +2,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'desktop_lyrics_perf_stats.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
@@ -687,7 +687,6 @@ class DesktopLinePictureCache {
     final DesktopPictureCacheFrameContext? context = _currentFrameContext;
     final int frameId = context?.frameId ?? 0;
     if (family.lastSeenFrame >= 0 && family.lastSeenFrame != frameId) {
-      family.heat += 1;
       family.segment = _DesktopPictureCacheSegment.protectedReuse;
     }
     family.lastSeenFrame = frameId;
@@ -886,7 +885,6 @@ class _DesktopLinePictureFamilyEntry {
   int totalBytes = 0;
   int lastSeenFrame = -1;
   int lastVisibleFrame = -1;
-  int heat = 0;
   int priorityClass = 0;
   double distanceToViewport = double.infinity;
   bool frameVisible = false;
@@ -976,14 +974,12 @@ class _DesktopLruCache<K, V> {
     required this.name,
     required int maxEntries,
     required int maxBytes,
-    this.disposeValue,
   }) : maxEntries = _requirePositiveLimit('maxEntries', maxEntries),
        maxBytes = _requirePositiveLimit('maxBytes', maxBytes);
 
   final String name;
   final int maxEntries;
   final int maxBytes;
-  final void Function(V value)? disposeValue;
   final LinkedHashMap<K, _DesktopCacheEntry<V>> _entries =
       LinkedHashMap<K, _DesktopCacheEntry<V>>();
   int _bytes = 0;
@@ -1007,7 +1003,6 @@ class _DesktopLruCache<K, V> {
     final _DesktopCacheEntry<V>? previous = _entries.remove(key);
     if (previous != null) {
       _bytes -= previous.estimatedBytes;
-      disposeValue?.call(previous.value);
     }
     _entries[key] = _DesktopCacheEntry<V>(
       value: value,
@@ -1021,9 +1016,6 @@ class _DesktopLruCache<K, V> {
   }
 
   void clear() {
-    for (final _DesktopCacheEntry<V> entry in _entries.values) {
-      disposeValue?.call(entry.value);
-    }
     _entries.clear();
     _bytes = 0;
   }
@@ -1036,7 +1028,6 @@ class _DesktopLruCache<K, V> {
       final K eldestKey = _entries.keys.first;
       final _DesktopCacheEntry<V> eldest = _entries.remove(eldestKey)!;
       _bytes -= eldest.estimatedBytes;
-      disposeValue?.call(eldest.value);
       DesktopLyricsPerfStats.instance.bump('cacheEvict');
     }
   }

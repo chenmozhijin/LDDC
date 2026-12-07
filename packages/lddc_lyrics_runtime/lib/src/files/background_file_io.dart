@@ -1,11 +1,12 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'local_file_commit.dart';
 
 /// 本地文件后台写入入口。
 ///
-/// 桌面端的大块文件写入放到独立 isolate，避免同步编码和磁盘写入占用 UI isolate；
-/// 小文件与移动端继续使用 Dart 异步文件 API，省去创建 isolate 的固定成本。
+/// 桌面端大文本的编码放到独立 isolate；磁盘IO异步执行，提交所有权保持在调用链。
 final class BackgroundFileIo {
   BackgroundFileIo._();
 
@@ -18,28 +19,10 @@ final class BackgroundFileIo {
     required String path,
     required Uint8List bytes,
   }) async {
-    if (!_shouldUseBackgroundIsolate ||
-        bytes.lengthInBytes < _backgroundWriteThresholdBytes) {
-      final File file = File(path);
-      final Uint8List snapshot = Uint8List.fromList(bytes);
-      await file.parent.create(recursive: true);
+    // 磁盘API本身异步；统一在调用isolate持有提交所有权，避免大/小写入跨isolate绕过锁。
+    final Uint8List snapshot = Uint8List.fromList(bytes);
+    return LocalFileCommit.write(path, (file) async {
       await file.writeAsBytes(snapshot, flush: true);
-      return file.path;
-    }
-
-    // TransferableTypedData 在发送时转移字节所有权，避免为大块数据再构造一份
-    // isolate 消息副本。调用方传入的 Uint8List 本身不会被后台任务直接持有。
-    final TransferableTypedData transferable = TransferableTypedData.fromList(
-      <Uint8List>[bytes],
-    );
-    return Isolate.run<String>(() {
-      final Uint8List transferredBytes = transferable
-          .materialize()
-          .asUint8List();
-      final File file = File(path);
-      file.parent.createSync(recursive: true);
-      file.writeAsBytesSync(transferredBytes, flush: true);
-      return file.path;
     });
   }
 
@@ -49,16 +32,17 @@ final class BackgroundFileIo {
   }) async {
     if (!_shouldUseBackgroundIsolate ||
         text.length < _backgroundWriteThresholdBytes) {
-      final File file = File(path);
-      await file.parent.create(recursive: true);
-      await file.writeAsString(text, flush: true);
-      return file.path;
+      return LocalFileCommit.write(path, (file) async {
+        await file.writeAsString(text, flush: true);
+      });
     }
-    return Isolate.run<String>(() {
-      final File file = File(path);
-      file.parent.createSync(recursive: true);
-      file.writeAsStringSync(text, flush: true);
-      return file.path;
+    // 仅CPU密集编码放到后台；提交仍由主调用链串行，Transferable避免大结果消息复制。
+    return LocalFileCommit.write(path, (file) async {
+      final encoded = await Isolate.run(
+        () => TransferableTypedData.fromList([utf8.encode(text)]),
+      );
+      final bytes = encoded.materialize().asUint8List();
+      await file.writeAsBytes(bytes, flush: true);
     });
   }
 }

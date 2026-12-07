@@ -5,12 +5,14 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/features.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:yaml/yaml.dart';
 
 const Set<String> _sharedPackages = <String>{
   'lddc_lyrics_core',
   'lddc_lyrics_runtime',
   'lddc_lyrics_flutter',
   'lddc_desktop_lyrics',
+  'lddc_desktop_protocol',
 };
 
 const Map<String, Set<String>> _allowedSharedEdges = <String, Set<String>>{
@@ -18,6 +20,7 @@ const Map<String, Set<String>> _allowedSharedEdges = <String, Set<String>>{
   'lddc_lyrics_runtime': <String>{'lddc_lyrics_core'},
   'lddc_lyrics_flutter': <String>{'lddc_lyrics_core', 'lddc_lyrics_runtime'},
   'lddc_desktop_lyrics': <String>{'lddc_lyrics_core'},
+  'lddc_desktop_protocol': <String>{},
 };
 
 const Map<String, Set<String>> _allowedHostEdges = <String, Set<String>>{
@@ -86,6 +89,13 @@ void _checkHostLayers(
         continue;
       }
       if (uri.startsWith('package:lddc/')) {
+        if (uri.startsWith('package:lddc/src/')) {
+          _checkFeatureDirection(
+            file,
+            uri.substring('package:lddc/src/'.length),
+            failures,
+          );
+        }
         if (uri.contains('/src/') && !uri.startsWith('package:lddc/src/')) {
           failures.add('${_relative(root, file)} 使用了非法宿主 src URI: $uri');
           continue;
@@ -105,6 +115,7 @@ void _checkHostLayers(
       if (_isRelativeUri(uri)) {
         final File target = File(_normalize(_join(file.parent.path, uri)));
         if (_isWithin(sourceRoot.path, target.path)) {
+          _checkFeatureDirection(file, _relative(sourceRoot, target), failures);
           _checkHostEdge(
             root: root,
             file: file,
@@ -117,6 +128,19 @@ void _checkHostLayers(
         }
       }
     }
+  }
+}
+
+void _checkFeatureDirection(File source, String target, List<String> failures) {
+  final String normalized = source.path.replaceAll('\\', '/');
+  // feature 内部 application 不依赖 presentation；同时处理相对 URI 和包 URI。
+  if (normalized.contains('/features/') &&
+      normalized.contains('/application/') &&
+      target.startsWith('features/') &&
+      target.contains('/presentation/')) {
+    failures.add(
+      '${source.path} 禁止 feature 层依赖 application -> presentation: $target',
+    );
   }
 }
 
@@ -236,9 +260,17 @@ void _checkConsumers(
   final File mobilePubspec = File(
     _join(root.path, 'examples', 'lyrics_consumer', 'pubspec.yaml'),
   );
-  if (mobilePubspec.existsSync() &&
-      mobilePubspec.readAsStringSync().contains('lddc_desktop_lyrics:')) {
-    failures.add('移动安全消费者不应依赖 lddc_desktop_lyrics');
+  if (mobilePubspec.existsSync()) {
+    // 解析实际依赖键，避免注释或描述文本提到包名时误报。
+    final Object? document = loadYaml(mobilePubspec.readAsStringSync());
+    if (document is YamlMap &&
+        <String>['dependencies', 'dev_dependencies'].any((section) {
+          final Object? dependencies = document[section];
+          return dependencies is YamlMap &&
+              dependencies.containsKey('lddc_desktop_lyrics');
+        })) {
+      failures.add('移动安全消费者不应依赖 lddc_desktop_lyrics');
+    }
   }
 }
 
@@ -271,8 +303,14 @@ Iterable<_DirectiveUri> _directives(
     for (final Directive directive in result.unit.directives) {
       if (directive is ImportDirective) {
         yield _DirectiveUri(directive.uri.stringValue ?? '');
+        for (final configuration in directive.configurations) {
+          yield _DirectiveUri(configuration.uri.stringValue ?? '');
+        }
       } else if (directive is ExportDirective) {
         yield _DirectiveUri(directive.uri.stringValue ?? '');
+        for (final configuration in directive.configurations) {
+          yield _DirectiveUri(configuration.uri.stringValue ?? '');
+        }
       }
     }
   } on Object catch (error) {
@@ -426,9 +464,10 @@ String _join(String first, [String? second, String? third, String? fourth]) {
 }
 
 String _relative(Directory root, File file) {
-  return file.absolute.path
-      .substring(root.absolute.path.length + 1)
-      .replaceAll('\\', '/');
+  // 根目录参数可以含 `.`，计算相对路径前，两端必须使用同样规范化的绝对路径。
+  // Directory 的 URI 自带末尾分隔符，截取时可直接用它的长度。
+  final String rootPath = root.absolute.uri.normalizePath().toFilePath();
+  return _normalize(file.path).substring(rootPath.length).replaceAll('\\', '/');
 }
 
 final class _DirectiveUri {

@@ -1,3 +1,7 @@
+// Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+// 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 import 'app_localizations.dart';
@@ -7,6 +11,55 @@ import 'app_localizations.dart';
 /// The translations for Russian (`ru`).
 class AppLocalizationsRu extends AppLocalizations {
   AppLocalizationsRu([String locale = 'ru']) : super(locale);
+
+  @override
+  String get settingsSafPermissionsTitle => 'Доступ к папкам';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'У LDDC нет доступа к папке сохранения. Выберите её снова через диалог выбора папки.';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      'Не удалось сохранить доступ к папке. Выберите её снова через диалог выбора папки.';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      'Отзыв доступа остановит задачи, использующие эту папку. Для дальнейшей работы выберите папку заново.';
+
+  @override
+  String get settingsSafPermissionsRefresh => 'Обновить доступ';
+
+  @override
+  String get settingsSafPermissionsEmpty => 'Сохранённых разрешений нет.';
+
+  @override
+  String get settingsSafPermissionsLoadFailed =>
+      'Не удалось загрузить разрешения. Повторите попытку.';
+
+  @override
+  String get settingsSafPermissionsRelease => 'Отозвать доступ';
+
+  @override
+  String get settingsSafPermissionsReleasing =>
+      'Остановка задач и отзыв доступа…';
+
+  @override
+  String get settingsSafPermissionsReleased => 'Доступ к папке отозван';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed =>
+      'Не удалось отозвать доступ. Повторите попытку.';
+
+  @override
+  String get safPermissionRevoked =>
+      'Доступ к папке недействителен. Выберите нужную папку заново.';
+
+  @override
+  String get safPermissionRead => 'Чтение';
+
+  @override
+  String get safPermissionWrite => 'Запись';
 
   @override
   String get commonSelectedFolder => 'Выбранная папка';
@@ -25,6 +78,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get commonFailed => 'Неуспешный';
+
+  @override
+  String get commonCustom => 'Пользовательский';
 
   @override
   String get commonSkipped => 'Пропущено';
@@ -103,7 +159,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String commonDropFailed(String detail) {
-    return 'Не удалось удалить: $detail';
+    return 'Не удалось обработать перетаскивание: $detail';
   }
 
   @override
@@ -983,6 +1039,31 @@ class AppLocalizationsRu extends AppLocalizations {
       'На странице пакетного преобразования произошла ошибка';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return 'Не удалось импортировать файлы: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return 'Не удалось выбрать папку: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return 'Не удалось импортировать выбранную папку: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return 'Не удалось просканировать папку: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return 'Ошибка сканирования папки: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => 'Импортировать снова';
 
   @override
@@ -1268,6 +1349,10 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get searchTableStatusNoResults =>
       'Соответствующих результатов не найдено';
+
+  @override
+  String get searchTableStatusStopped =>
+      'Поиск остановлен. Повторите поиск по текущему запросу.';
 
   @override
   String get searchTableStatusEmptyList => 'Список пуст';
@@ -2502,10 +2587,57 @@ class AppLocalizationsRu extends AppLocalizations {
   String get desktopWindowInfoInstrumental => 'Инструментальный';
 
   @override
+  String get desktopLyricsAutoFetching =>
+      'Автоматический поиск текста песни...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText =>
+      'Автоматически найденный текст — обычный текст, его нельзя отобразить.';
+
+  @override
+  String get desktopLyricsInstrumental => 'Инструментальная композиция';
+
+  @override
+  String get desktopLyricsMissingSongInfo =>
+      'Нет названия или имени файла, поэтому автоматический поиск текста невозможен.';
+
+  @override
   String get desktopWindowControlConnectionLost =>
       'Соединение с плеером потеряно. Действие не было выполнено.';
 
   @override
   String get desktopWindowClientDisconnected =>
       'Соединение с плеером потеряно. Тексты песен на рабочем столе были закрыты.';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed =>
+      'Не удалось автоматически сохранить полученный текст песни.';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed =>
+      'Не удалось обновить связь песни с текстом.';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip =>
+      'Уменьшить смещение текста на 100 мс';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip =>
+      'Увеличить смещение текста на 100 мс';
+
+  @override
+  String get localMatchQueueMoreActions => 'Дополнительные действия очереди';
+
+  @override
+  String get localMatchScoreDecrease => 'Понизить минимальный балл совпадения';
+
+  @override
+  String get localMatchScoreIncrease => 'Повысить минимальный балл совпадения';
+
+  @override
+  String get openLyricsClearSessionTitle => 'Очистить текущий сеанс?';
+
+  @override
+  String get openLyricsClearSessionMessage =>
+      'Текущий сеанс работы с текстом песни будет закрыт. Несохранённые изменения будут потеряны.';
 }

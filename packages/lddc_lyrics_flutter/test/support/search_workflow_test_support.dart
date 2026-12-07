@@ -11,10 +11,11 @@ SearchWorkflowController createIdleSearchWorkflowController({
 }) {
   final LyricsClient effectiveLyricsClient =
       lyricsClient ?? _UnusedLyricsClient();
-  LyricsSavePersistencePort persistenceFactory(String _) =>
+  LyricsSavePersistencePort persistenceFactory() =>
       _UnusedLyricsSavePersistence();
   return SearchWorkflowController(
     dependencies: SearchWorkflowDependencies(
+      androidSafTreeOperations: AndroidSafTreeOperations(),
       optionsResolver: () => SearchWorkflowOptions(
         defaultSaveDirectory: '',
         fileNameFormat: '%<artist> - %<title>',

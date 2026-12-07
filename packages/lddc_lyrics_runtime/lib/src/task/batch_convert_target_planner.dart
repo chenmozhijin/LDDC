@@ -2,20 +2,8 @@ import 'package:path/path.dart' as p;
 
 import 'android_saf_save_paths.dart';
 import 'batch_convert_locations.dart';
+import 'file_save_target.dart';
 import 'lyrics_path_template_formatter.dart';
-
-/// 一条批量转换任务的写目标规划结果。
-class BatchConvertTargetPlan {
-  const BatchConvertTargetPlan({
-    required this.target,
-    required this.displayPath,
-  });
-
-  final BatchConvertTarget target;
-
-  /// 可直接展示的落点：SAF 为"树名/层级/文件名"，本地为规范化路径。
-  final String displayPath;
-}
 
 /// 规划批量转换的写目标。
 ///
@@ -25,7 +13,7 @@ class BatchConvertTargetPlan {
 ///
 /// 组合不合法时直接抛 [ArgumentError]，**不做静默退化**：SAF 源缺少保存树、或源在树外无法推导层级，
 /// 都属于"会写错位置"的情形，必须让调用方先修好状态，而不是悄悄写到缓存副本旁。
-BatchConvertTargetPlan planBatchConvertTarget({
+FileSaveTarget planBatchConvertTarget({
   required BatchConvertSource source,
   required String targetFileName,
   String? localSaveRootPath,
@@ -41,12 +29,18 @@ BatchConvertTargetPlan planBatchConvertTarget({
   if (treeUri.isNotEmpty) {
     final List<String> segments = switch (source) {
       LocalFileSource() => const <String>[],
-      SafDocumentSource(:final String documentUri, :final String treeUri) =>
-        safSourceRelativeDirectorySegments(
-              documentUri: documentUri,
-              treeUri: treeUri,
-            ) ??
-            (throw ArgumentError('无法推导 SAF 源在树内的相对目录: $documentUri')),
+      SafDocumentSource(
+        :final documentUri,
+        :final treeUri,
+        :final relativeDirectorySegments,
+      )
+          when isSafDocumentInTreeScope(
+                documentUri: documentUri,
+                treeUri: treeUri,
+              ) &&
+              relativeDirectorySegments.every(isSafDirectorySegment) =>
+        relativeDirectorySegments,
+      SafDocumentSource() => throw ArgumentError('SAF 来源与授权树或扫描目录层级不一致'),
     };
     // 复用既有的 SAF 目标模型（树 URI + 树内层级 + 可读树名），不另造一套。
     final AndroidSafSaveTarget target = AndroidSafSaveTarget(
@@ -54,10 +48,7 @@ BatchConvertTargetPlan planBatchConvertTarget({
       directorySegments: segments,
       treeLabel: saveTreeLabel?.trim() ?? '',
     );
-    return BatchConvertTargetPlan(
-      target: SafDocumentTarget(target: target, fileName: fileName),
-      displayPath: target.displayPathFor(fileName),
-    );
+    return SafDocumentTarget(target: target, fileName: fileName);
   }
 
   if (source is! LocalFileSource) {
@@ -68,8 +59,6 @@ BatchConvertTargetPlan planBatchConvertTarget({
   final String path = p.normalize(
     p.join(LyricsPathTemplateFormatter.sanitizePath(folder), fileName),
   );
-  return BatchConvertTargetPlan(
-    target: LocalFileTarget(path),
-    displayPath: path,
-  );
+  // 展示路径直接来自目标本身，不再另存一份可能与真实落点分叉的字符串。
+  return LocalFileTarget(path);
 }

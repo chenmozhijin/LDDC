@@ -14,6 +14,7 @@ import 'desktop_window_interaction.dart';
 import 'desktop_window_launch.dart';
 import 'desktop_window_method_names.dart';
 import 'desktop_window_payload_codec.dart';
+import 'desktop_window_app_configuration.dart';
 
 typedef EmbeddedPanelMethodCallHandler =
     Future<dynamic> Function(MethodCall call);
@@ -165,6 +166,7 @@ class DesktopEmbeddedPanelRuntime {
     _launch = null;
     panelContent.value = null;
     panelSurfaceState.value = null;
+    DesktopWindowAppConfigurationRuntime.instance.clear();
     _logger = const DesktopLyricsLogger(
       scope: 'desktop-lyrics/embedded-panel-runtime',
     );
@@ -180,6 +182,7 @@ class DesktopEmbeddedPanelRuntime {
     _channel = null;
     panelContent.value = null;
     panelSurfaceState.value = null;
+    DesktopWindowAppConfigurationRuntime.instance.clear();
     _logger = const DesktopLyricsLogger(
       scope: 'desktop-lyrics/embedded-panel-runtime',
     );
@@ -232,6 +235,9 @@ class DesktopEmbeddedPanelRuntime {
             sceneRef: payload.sceneRef,
           ),
           sceneDocument: sceneDocument,
+        );
+        DesktopWindowAppConfigurationRuntime.instance.applyIfNewer(
+          payload.session.appConfiguration,
         );
         return true;
       case DesktopWindowMethodNames.panelSyncAnchor:

@@ -1,8 +1,50 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 
 void main() {
+  test('恢复过小的浮窗尺寸时同时限制宽高并保留位置', () async {
+    final List<Rect> appliedBounds = <Rect>[];
+    final DesktopFloatingWindowGeometryCoordinator coordinator =
+        DesktopFloatingWindowGeometryCoordinator(
+          isMounted: () => true,
+          setBounds: (Rect bounds) async => appliedBounds.add(bounds),
+          awaitViewportStableBounds: () async => Rect.zero,
+          awaitNextFrame: () async {},
+          reapplyFlags: ({bool force = false}) async {},
+          scheduleRefreshRateResolve: ({bool immediate = false}) {},
+          commitMetrics: (double fontSize) async => true,
+          resolveSessionFontSize: () => 30,
+        );
+    addTearDown(coordinator.dispose);
+
+    await coordinator.applyInitialWindowRect(
+      const WindowRect(left: 40, top: 60, width: 100, height: 40),
+    );
+
+    expect(appliedBounds, <Rect>[const Rect.fromLTWH(40, 60, 320, 90)]);
+  });
+
+  test('程序调整浮窗尺寸时应用相同的最小宽高', () async {
+    final List<Rect> appliedBounds = <Rect>[];
+    final DesktopFloatingWindowGeometryCoordinator coordinator =
+        DesktopFloatingWindowGeometryCoordinator(
+          isMounted: () => true,
+          setBounds: (Rect bounds) async => appliedBounds.add(bounds),
+          awaitViewportStableBounds: () async => Rect.zero,
+          awaitNextFrame: () async {},
+          reapplyFlags: ({bool force = false}) async {},
+          scheduleRefreshRateResolve: ({bool immediate = false}) {},
+          commitMetrics: (double fontSize) async => true,
+          resolveSessionFontSize: () => 30,
+        );
+    addTearDown(coordinator.dispose);
+
+    await coordinator.applyUserBounds(const Rect.fromLTWH(40, 60, 100, 40));
+
+    expect(appliedBounds, <Rect>[const Rect.fromLTWH(40, 60, 320, 90)]);
+  });
+
   test('用户 resize 期间立即接受最新布局且不反向修改窗口尺寸', () async {
     final List<Rect> appliedBounds = <Rect>[];
     final DesktopFloatingWindowGeometryCoordinator coordinator =

@@ -21,8 +21,8 @@ void main() {
         lyricsFormat: LyricsFormat.lineByLineLrc,
       );
       final LyricsSavePlan localPlan = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.folder,
-        fileNameMode: LyricsSaveFileNameMode.templateBySong,
+        directoryMode: LocalMatchSaveMode.specify,
+        fileNameMode: LocalMatchFileNameMode.formatBySong,
         localInfo: song,
         lyricsFormat: LyricsFormat.lineByLineLrc,
         fileNameFormat: '%<artist> - %<title> [%<langs>]',
@@ -42,8 +42,8 @@ void main() {
 
     test('LocalMatch mirror 缺少根目录时返回明确错误', () {
       final LyricsSavePlan plan = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.mirrorSourceRoot,
-        fileNameMode: LyricsSaveFileNameMode.sourceBasename,
+        directoryMode: LocalMatchSaveMode.mirror,
+        fileNameMode: LocalMatchFileNameMode.song,
         localInfo: const SongInfo(
           source: Source.local,
           path: r'C:\Music\demo.mp3',
@@ -63,8 +63,8 @@ void main() {
 
     test('LocalMatch 缺少歌曲路径或保存根时返回对应错误', () {
       final LyricsSavePlan missingSong = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.songDirectory,
-        fileNameMode: LyricsSaveFileNameMode.sourceBasename,
+        directoryMode: LocalMatchSaveMode.song,
+        fileNameMode: LocalMatchFileNameMode.song,
         localInfo: const SongInfo(source: Source.local),
         lyricsFormat: LyricsFormat.lineByLineLrc,
         fileNameFormat: '%<title>',
@@ -75,8 +75,8 @@ void main() {
         songRootPath: null,
       );
       final LyricsSavePlan missingMirrorRoot = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.mirrorSourceRoot,
-        fileNameMode: LyricsSaveFileNameMode.sourceBasename,
+        directoryMode: LocalMatchSaveMode.mirror,
+        fileNameMode: LocalMatchFileNameMode.song,
         localInfo: const SongInfo(source: Source.local, path: 'music/demo.mp3'),
         lyricsFormat: LyricsFormat.lineByLineLrc,
         fileNameFormat: '%<title>',
@@ -87,8 +87,8 @@ void main() {
         songRootPath: 'music',
       );
       final LyricsSavePlan missingFolderRoot = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.folder,
-        fileNameMode: LyricsSaveFileNameMode.sourceBasename,
+        directoryMode: LocalMatchSaveMode.specify,
+        fileNameMode: LocalMatchFileNameMode.song,
         localInfo: const SongInfo(source: Source.local, path: 'music/demo.mp3'),
         lyricsFormat: LyricsFormat.lineByLineLrc,
         fileNameFormat: '%<title>',
@@ -119,8 +119,8 @@ void main() {
       );
       LyricsSavePlan plan({required bool allowPlaceholder}) {
         return LyricsSavePlanner.planLocalMatch(
-          directoryMode: LyricsSaveDirectoryMode.songDirectory,
-          fileNameMode: LyricsSaveFileNameMode.sourceBasename,
+          directoryMode: LocalMatchSaveMode.song,
+          fileNameMode: LocalMatchFileNameMode.song,
           localInfo: cueSong,
           lyricsFormat: LyricsFormat.lineByLineLrc,
           fileNameFormat: 'track-placeholder',
@@ -148,8 +148,8 @@ void main() {
       const SongInfo remote = SongInfo(source: Source.qm, title: 'Remote');
       LyricsSavePlan plan({SongInfo? lyricsInfo, required bool placeholder}) {
         return LyricsSavePlanner.planLocalMatch(
-          directoryMode: LyricsSaveDirectoryMode.songDirectory,
-          fileNameMode: LyricsSaveFileNameMode.templateByLyrics,
+          directoryMode: LocalMatchSaveMode.song,
+          fileNameMode: LocalMatchFileNameMode.formatByLyrics,
           localInfo: local,
           lyricsFormat: LyricsFormat.lineByLineLrc,
           fileNameFormat: '%<title>',
@@ -171,13 +171,13 @@ void main() {
         placeholder: false,
       );
       expect(remotePlan.fileName, 'Remote.lrc');
-      expect(identical(remotePlan.request!.songInfo, remote), isTrue);
+      expect(remotePlan.target!.fileName, 'Remote.lrc');
     });
 
     test('templateBySong 在普通歌曲缺少标题时回退源文件名', () {
       final LyricsSavePlan plan = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.songDirectory,
-        fileNameMode: LyricsSaveFileNameMode.templateBySong,
+        directoryMode: LocalMatchSaveMode.song,
+        fileNameMode: LocalMatchFileNameMode.formatBySong,
         localInfo: const SongInfo(
           source: Source.local,
           path: 'music/fallback-name.mp3',
@@ -196,8 +196,8 @@ void main() {
 
     test('LocalMatch mirror 拒绝将根目录外歌曲写出保存根目录', () {
       final LyricsSavePlan plan = LyricsSavePlanner.planLocalMatch(
-        directoryMode: LyricsSaveDirectoryMode.mirrorSourceRoot,
-        fileNameMode: LyricsSaveFileNameMode.sourceBasename,
+        directoryMode: LocalMatchSaveMode.mirror,
+        fileNameMode: LocalMatchFileNameMode.song,
         localInfo: SongInfo(
           source: Source.local,
           path: p.join('outside', 'demo.mp3'),
@@ -219,7 +219,7 @@ void main() {
       final List<String> langs = <String>['orig', 'ts'];
       final LyricsSavePlan plan = LyricsSavePlanner.planSearch(
         folder: 'lyrics',
-        fileNameFormat: '%<title>',
+        fileNameFormat: '%<title>-%<langs>',
         songInfo: const SongInfo(source: Source.qm, title: 'Song'),
         lyricLangs: langs,
         lyricsFormat: LyricsFormat.lineByLineLrc,
@@ -227,11 +227,8 @@ void main() {
 
       langs.clear();
 
-      expect(plan.request!.lyricLangs, <String>['orig', 'ts']);
-      expect(
-        () => plan.request!.lyricLangs.add('roma'),
-        throwsUnsupportedError,
-      );
+      expect(plan.target!.fileName, 'Song-orig-ts.lrc');
+      expect(plan.target!.displayPath, plan.displayPath);
     });
   });
 }

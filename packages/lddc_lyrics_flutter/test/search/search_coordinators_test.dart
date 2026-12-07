@@ -219,10 +219,7 @@ void main() {
 
       expect(desktop.cancelled, isTrue);
       expect(android.cancelled, isTrue);
-      expect(fixture.batchTargets, <String>[
-        'C:/lyrics',
-        'content://tree/lyrics',
-      ]);
+      expect(fixture.batchTargets, <String>['desktop', 'android']);
       expect(fixture.lyricsClient.getLyricsCalls, 0);
     });
   });
@@ -283,7 +280,12 @@ final class _RecordingLyricsClient extends Fake implements LyricsClient {
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     getLyricsCalls += 1;
     return _lyrics(text: 'batch');
   }
@@ -358,18 +360,18 @@ final class _CoordinatorFixture {
     coordinator = SearchSaveCoordinator(
       filePicker: _UnusedFilePicker(),
       mediaGateway: _UnusedMediaGateway(),
-      fileSaveFactory: (_) => this.previewPersistence,
+      fileSaveFactory: () => this.previewPersistence,
       batchSaveUseCase: SearchBatchSaveLyricsUseCase(
         lyricsApi: lyricsClient,
-        persistenceFactory: (String target) {
-          batchTargets.add(target);
+        persistenceFactory: () {
+          batchTargets.add('desktop');
           return _RecordingPersistence();
         },
       ),
       androidBatchSaveUseCase: SearchAndroidSafBatchSaveLyricsUseCase(
         lyricsApi: lyricsClient,
-        persistenceFactory: (String target) {
-          batchTargets.add(target);
+        persistenceFactory: () {
+          batchTargets.add('android');
           return _RecordingPersistence();
         },
       ),
@@ -388,15 +390,18 @@ final class _RecordingPersistence extends LyricsSavePersistencePort {
   final Object? error;
 
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
     final Object? failure = error;
     if (failure != null) {
       throw failure;
     }
-    return request.resolvedFileNameFormat;
+    return LyricsSaveOutcome(
+      path: target.fileName,
+      displayPath: target.displayPath,
+    );
   }
 }
 

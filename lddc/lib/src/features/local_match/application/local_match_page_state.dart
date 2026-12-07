@@ -3,6 +3,7 @@ import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 
 enum LocalMatchNoticeCode {
+  safPermissionRevoked,
   busyImportFiles,
   selectedFilesUnavailable,
   unsupportedOperation,
@@ -148,6 +149,7 @@ class LocalMatchQueueItem {
     required this.lastStatus,
     required this.outputPath,
     this.displaySongPath,
+    this.safRelativePath,
   });
 
   final String id;
@@ -163,6 +165,7 @@ class LocalMatchQueueItem {
   /// 安卓端 [SongInfo.path] 是编码 URI，展示层不得再解析 URI，因此可读文本随扫描
   /// 结果一起带出来；桌面端为 null，直接展示本地路径。
   final String? displaySongPath;
+  final String? safRelativePath;
 
   bool get hasCompleted => lastStatus != null;
 
@@ -195,6 +198,7 @@ class LocalMatchQueueItem {
     String? outputPath,
     bool clearOutputPath = false,
     String? displaySongPath,
+    String? safRelativePath,
   }) {
     return LocalMatchQueueItem(
       id: id ?? this.id,
@@ -209,6 +213,7 @@ class LocalMatchQueueItem {
       lastStatus: clearLastStatus ? null : (lastStatus ?? this.lastStatus),
       outputPath: clearOutputPath ? null : (outputPath ?? this.outputPath),
       displaySongPath: displaySongPath ?? this.displaySongPath,
+      safRelativePath: safRelativePath ?? this.safRelativePath,
     );
   }
 }
@@ -238,7 +243,6 @@ class LocalMatchPageState {
     required this.successCount,
     required this.skipCount,
     required this.failCount,
-    required this.isRefreshingPreview,
     required this.recentErrors,
     required this.notice,
   });
@@ -271,7 +275,6 @@ class LocalMatchPageState {
   final int successCount;
   final int skipCount;
   final int failCount;
-  final bool isRefreshingPreview;
   final List<String> recentErrors;
   final LocalMatchNotice? notice;
 
@@ -284,7 +287,10 @@ class LocalMatchPageState {
 
   bool get isAndroidMode => inputMode == LocalMatchInputMode.androidTree;
 
-  bool get canStart => !isBusy && queueItems.isNotEmpty;
+  bool get canStart =>
+      !isBusy &&
+      queueItems.isNotEmpty &&
+      (!isAndroidMode || androidTreeToken != null);
 
   /// 是否"扫描已成功结束但一条都没命中"。
   ///
@@ -339,7 +345,6 @@ class LocalMatchPageState {
     int? successCount,
     int? skipCount,
     int? failCount,
-    bool? isRefreshingPreview,
     List<String>? recentErrors,
     LocalMatchNotice? notice,
     bool clearNotice = false,
@@ -376,7 +381,6 @@ class LocalMatchPageState {
       successCount: successCount ?? this.successCount,
       skipCount: skipCount ?? this.skipCount,
       failCount: failCount ?? this.failCount,
-      isRefreshingPreview: isRefreshingPreview ?? this.isRefreshingPreview,
       recentErrors: recentErrors ?? this.recentErrors,
       notice: clearNotice ? null : (notice ?? this.notice),
     );
@@ -411,7 +415,6 @@ class LocalMatchPageState {
       successCount: 0,
       skipCount: 0,
       failCount: 0,
-      isRefreshingPreview: false,
       recentErrors: const <String>[],
       notice: null,
     );

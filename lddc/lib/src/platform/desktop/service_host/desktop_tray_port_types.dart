@@ -1,5 +1,3 @@
-import 'dart:ui' show Rect;
-
 import 'package:flutter/foundation.dart';
 
 enum DesktopTrayMenuEntryKind { action, checkbox, separator, submenu }
@@ -58,8 +56,6 @@ abstract interface class DesktopTrayPort {
 
   Future<void> showContextMenu();
 
-  Future<Rect?> getBounds();
-
   Future<void> dispose();
 }
 
@@ -83,9 +79,6 @@ final class DesktopNoopTrayPort implements DesktopTrayPort {
 
   @override
   Future<void> showContextMenu() async {}
-
-  @override
-  Future<Rect?> getBounds() async => null;
 
   @override
   Future<void> updateMenu(List<DesktopTrayMenuEntry> entries) async {}

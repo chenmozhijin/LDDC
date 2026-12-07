@@ -1,3 +1,7 @@
+// Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+// 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 import 'app_localizations.dart';
@@ -9,6 +13,51 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get settingsSafPermissionsTitle => '目录授权';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'LDDC 无法访问默认保存目录，请使用文件夹选择器重新授权。';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      '默认保存目录授权失败，请使用文件夹选择器重新选择目录。';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      '释放授权会停止使用该目录的任务；之后使用时需要重新选择。';
+
+  @override
+  String get settingsSafPermissionsRefresh => '刷新授权';
+
+  @override
+  String get settingsSafPermissionsEmpty => '没有持久保存的目录授权。';
+
+  @override
+  String get settingsSafPermissionsLoadFailed => '无法读取目录授权，请重试。';
+
+  @override
+  String get settingsSafPermissionsRelease => '释放授权';
+
+  @override
+  String get settingsSafPermissionsReleasing => '正在停止相关任务并释放授权…';
+
+  @override
+  String get settingsSafPermissionsReleased => '目录授权已释放';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed => '释放授权失败，请重试。';
+
+  @override
+  String get safPermissionRevoked => '目录授权已失效，请重新选择相关目录。';
+
+  @override
+  String get safPermissionRead => '读取';
+
+  @override
+  String get safPermissionWrite => '写入';
+
+  @override
   String get commonSelectedFolder => '所选文件夹';
 
   @override
@@ -25,6 +74,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get commonFailed => '失败';
+
+  @override
+  String get commonCustom => '自定义';
 
   @override
   String get commonSkipped => '跳过';
@@ -912,6 +964,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get batchConvertPageErrorFallback => '批量转换页面出现错误';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return '导入文件失败: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return '选择文件夹失败: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return '导入所选文件夹失败: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return '扫描文件夹失败: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return '文件夹扫描失败: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => '重新导入';
 
   @override
@@ -1176,6 +1253,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get searchTableStatusNoResults => '没有搜索到相关结果';
+
+  @override
+  String get searchTableStatusStopped => '搜索已停止，请重新搜索当前关键词';
 
   @override
   String get searchTableStatusEmptyList => '列表为空';
@@ -2287,10 +2367,49 @@ class AppLocalizationsZh extends AppLocalizations {
   String get desktopWindowInfoInstrumental => '纯音乐';
 
   @override
+  String get desktopLyricsAutoFetching => '正在自动获取歌词...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText => '自动获取的歌词为纯文本，无法显示';
+
+  @override
+  String get desktopLyricsInstrumental => '纯音乐，请欣赏';
+
+  @override
+  String get desktopLyricsMissingSongInfo => '没有获取到标题或文件名，无法自动获取歌词';
+
+  @override
   String get desktopWindowControlConnectionLost => '播放器连接已断开，操作未执行';
 
   @override
   String get desktopWindowClientDisconnected => '播放器连接已断开，桌面歌词已关闭';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed => '下载的歌词未能自动保存';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed => '歌曲关联歌词信息未能保存';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip => '减少歌词时间偏移 100 毫秒';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip => '增加歌词时间偏移 100 毫秒';
+
+  @override
+  String get localMatchQueueMoreActions => '更多队列操作';
+
+  @override
+  String get localMatchScoreDecrease => '降低最低匹配度';
+
+  @override
+  String get localMatchScoreIncrease => '提高最低匹配度';
+
+  @override
+  String get openLyricsClearSessionTitle => '清空当前会话？';
+
+  @override
+  String get openLyricsClearSessionMessage => '这将关闭当前歌词会话，尚未保存的内容将丢失。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -2298,6 +2417,51 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   AppLocalizationsZhHans() : super('zh_Hans');
 
   @override
+  String get settingsSafPermissionsTitle => '目录授权';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'LDDC 无法访问默认保存目录，请使用文件夹选择器重新授权。';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      '默认保存目录授权失败，请使用文件夹选择器重新选择目录。';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      '释放授权会停止使用该目录的任务；之后使用时需要重新选择。';
+
+  @override
+  String get settingsSafPermissionsRefresh => '刷新授权';
+
+  @override
+  String get settingsSafPermissionsEmpty => '没有持久保存的目录授权。';
+
+  @override
+  String get settingsSafPermissionsLoadFailed => '无法读取目录授权，请重试。';
+
+  @override
+  String get settingsSafPermissionsRelease => '释放授权';
+
+  @override
+  String get settingsSafPermissionsReleasing => '正在停止相关任务并释放授权…';
+
+  @override
+  String get settingsSafPermissionsReleased => '目录授权已释放';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed => '释放授权失败，请重试。';
+
+  @override
+  String get safPermissionRevoked => '目录授权已失效，请重新选择相关目录。';
+
+  @override
+  String get safPermissionRead => '读取';
+
+  @override
+  String get safPermissionWrite => '写入';
+
+  @override
   String get commonSelectedFolder => '所选文件夹';
 
   @override
@@ -2314,6 +2478,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get commonFailed => '失败';
+
+  @override
+  String get commonCustom => '自定义';
 
   @override
   String get commonSkipped => '跳过';
@@ -3201,6 +3368,31 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get batchConvertPageErrorFallback => '批量转换页面出现错误';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return '导入文件失败: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return '选择文件夹失败: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return '导入所选文件夹失败: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return '扫描文件夹失败: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return '文件夹扫描失败: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => '重新导入';
 
   @override
@@ -3465,6 +3657,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get searchTableStatusNoResults => '没有搜索到相关结果';
+
+  @override
+  String get searchTableStatusStopped => '搜索已停止，请重新搜索当前关键词';
 
   @override
   String get searchTableStatusEmptyList => '列表为空';
@@ -4576,15 +4771,99 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get desktopWindowInfoInstrumental => '纯音乐';
 
   @override
+  String get desktopLyricsAutoFetching => '正在自动获取歌词...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText => '自动获取的歌词为纯文本，无法显示';
+
+  @override
+  String get desktopLyricsInstrumental => '纯音乐，请欣赏';
+
+  @override
+  String get desktopLyricsMissingSongInfo => '没有获取到标题或文件名，无法自动获取歌词';
+
+  @override
   String get desktopWindowControlConnectionLost => '播放器连接已断开，操作未执行';
 
   @override
   String get desktopWindowClientDisconnected => '播放器连接已断开，桌面歌词已关闭';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed => '下载的歌词未能自动保存';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed => '歌曲关联歌词信息未能保存';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip => '减少歌词时间偏移 100 毫秒';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip => '增加歌词时间偏移 100 毫秒';
+
+  @override
+  String get localMatchQueueMoreActions => '更多队列操作';
+
+  @override
+  String get localMatchScoreDecrease => '降低最低匹配度';
+
+  @override
+  String get localMatchScoreIncrease => '提高最低匹配度';
+
+  @override
+  String get openLyricsClearSessionTitle => '清空当前会话？';
+
+  @override
+  String get openLyricsClearSessionMessage => '这将关闭当前歌词会话，尚未保存的内容将丢失。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
 class AppLocalizationsZhHant extends AppLocalizationsZh {
   AppLocalizationsZhHant() : super('zh_Hant');
+
+  @override
+  String get settingsSafPermissionsTitle => '資料夾授權';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'LDDC 無法存取預設儲存目錄，請使用資料夾選擇器重新授權。';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      '預設儲存目錄授權失敗，請使用資料夾選擇器重新選擇目錄。';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      '釋放授權會停止使用此資料夾的工作；之後使用時需要重新選擇。';
+
+  @override
+  String get settingsSafPermissionsRefresh => '重新整理授權';
+
+  @override
+  String get settingsSafPermissionsEmpty => '沒有持久儲存的資料夾授權。';
+
+  @override
+  String get settingsSafPermissionsLoadFailed => '無法讀取資料夾授權，請重試。';
+
+  @override
+  String get settingsSafPermissionsRelease => '釋放授權';
+
+  @override
+  String get settingsSafPermissionsReleasing => '正在停止相關工作並釋放授權…';
+
+  @override
+  String get settingsSafPermissionsReleased => '資料夾授權已釋放';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed => '釋放授權失敗，請重試。';
+
+  @override
+  String get safPermissionRevoked => '資料夾授權已失效，請重新選擇相關資料夾。';
+
+  @override
+  String get safPermissionRead => '讀取';
+
+  @override
+  String get safPermissionWrite => '寫入';
 
   @override
   String get commonSelectedFolder => '所選資料夾';
@@ -4603,6 +4882,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get commonFailed => '失敗';
+
+  @override
+  String get commonCustom => '自訂';
 
   @override
   String get commonSkipped => '跳過';
@@ -5490,6 +5772,31 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get batchConvertPageErrorFallback => '批次轉換頁面出現錯誤';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return '匯入檔案失敗: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return '選擇資料夾失敗: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return '匯入所選資料夾失敗: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return '掃描資料夾失敗: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return '資料夾掃描失敗: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => '重新匯入';
 
   @override
@@ -5754,6 +6061,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get searchTableStatusNoResults => '沒有搜尋到相關結果';
+
+  @override
+  String get searchTableStatusStopped => '搜尋已停止，請重新搜尋目前關鍵詞';
 
   @override
   String get searchTableStatusEmptyList => '列表為空';
@@ -6865,8 +7175,47 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get desktopWindowInfoInstrumental => '純音樂';
 
   @override
+  String get desktopLyricsAutoFetching => '正在自動取得歌詞...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText => '自動取得的歌詞為純文字，無法顯示';
+
+  @override
+  String get desktopLyricsInstrumental => '純音樂，請欣賞';
+
+  @override
+  String get desktopLyricsMissingSongInfo => '沒有取得標題或檔名，無法自動取得歌詞';
+
+  @override
   String get desktopWindowControlConnectionLost => '播放器連線已斷開，操作未執行';
 
   @override
   String get desktopWindowClientDisconnected => '播放器連線已斷開，桌面歌詞已關閉';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed => '下載的歌詞未能自動儲存';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed => '歌曲關聯歌詞資訊未能儲存';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip => '減少歌詞時間偏移 100 毫秒';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip => '增加歌詞時間偏移 100 毫秒';
+
+  @override
+  String get localMatchQueueMoreActions => '更多佇列操作';
+
+  @override
+  String get localMatchScoreDecrease => '降低最低匹配度';
+
+  @override
+  String get localMatchScoreIncrease => '提高最低匹配度';
+
+  @override
+  String get openLyricsClearSessionTitle => '清空目前工作階段？';
+
+  @override
+  String get openLyricsClearSessionMessage => '這將關閉目前歌詞工作階段，尚未儲存的內容將遺失。';
 }

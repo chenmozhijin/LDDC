@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 
@@ -47,6 +47,8 @@ class AppSettingsPageScope extends ConsumerWidget {
       overrides: <Override>[
         settingsPageDependenciesProvider.overrideWithValue(
           SettingsPageDependencies(
+            androidSafTreePort: null,
+            androidSafTreeOperations: null,
             config: ref.watch(appConfigSnapshotProvider),
             capability: ref.watch(appCapabilityProvider),
             updateConfig: ref.read(configRepositoryProvider).update,

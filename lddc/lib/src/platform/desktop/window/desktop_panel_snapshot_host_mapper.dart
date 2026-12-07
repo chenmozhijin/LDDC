@@ -24,6 +24,7 @@ DesktopPanelWindowSnapshot buildDesktopPanelWindowSnapshot(
       refreshRate: state.config.refreshRate,
       visible: true,
       actions: buildDesktopWindowActionSnapshot(state),
+      appConfiguration: state.config.subWindowAppConfiguration,
     ),
     anchor: DesktopPanelAnchorSnapshot(
       pluginPlaybackTimeMs: state.playbackSync.pluginPlaybackTimeMs,

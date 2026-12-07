@@ -1,8 +1,20 @@
 import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 
 import '../config/app_config.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'l10n/app_localizations.dart';
+
+/// 应用与独立 Material/Cupertino 组件共用的本地化委托。
+///
+/// Flutter 3.50 的 gen-l10n 仍生成旧 SDK 组件的委托列表；独立 Material
+/// 包拥有不同的类型，不能直接复用旧列表，否则中文按钮和日期控件会回退英文。
+/// 这里只组合委托，不复制任何翻译，也不保留两套组件或额外缓存。
+const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates =
+    <LocalizationsDelegate<dynamic>>[
+      AppLocalizations.delegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ];
 
 /// 应用语言配置对应的显式 Flutter locale。
 ///

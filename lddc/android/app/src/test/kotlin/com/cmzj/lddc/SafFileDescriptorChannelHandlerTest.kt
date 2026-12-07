@@ -5,6 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.FileNotFoundException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 class SafFileDescriptorChannelHandlerTest {
     @Test
@@ -93,6 +97,84 @@ class SafFileDescriptorChannelHandlerTest {
         assertEquals(listOf(7), gateway.closedFds)
         assertEquals(1, handler.count())
     }
+
+    @Test
+    fun destroyedHandlerRejectsNewOpenBeforeAccessingProvider() {
+        val gateway = FakeSafFileDescriptorGateway()
+        val handler = SafFileDescriptorChannelHandler(gateway)
+        handler.closeAll()
+        val result = RecordingMethodResult()
+
+        handler.openReadOnly("content://fixture/late", result)
+
+        assertEquals("activity_destroyed", result.errorCode)
+        assertTrue(gateway.openCalls.isEmpty())
+        assertEquals(0, handler.count())
+    }
+
+    @Test
+    fun providerOpenFinishingAfterDestroyClosesLateDescriptorWithoutPublishingIt() {
+        val openStarted = CountDownLatch(1)
+        val finishOpen = CountDownLatch(1)
+        val gateway = FakeSafFileDescriptorGateway(OpenedSafFileDescriptor(19, "late.mp3"))
+        gateway.beforeOpen = {
+            openStarted.countDown()
+            check(finishOpen.await(5, TimeUnit.SECONDS)) { "等待释放 provider gate 超时" }
+        }
+        val handler = SafFileDescriptorChannelHandler(gateway)
+        val result = RecordingMethodResult()
+        val workerFailure = AtomicReference<Throwable?>()
+        val worker = thread {
+            try {
+                handler.openReadOnly("content://fixture/late", result)
+            } catch (failure: Throwable) {
+                workerFailure.set(failure)
+            }
+        }
+        try {
+            assertTrue("provider 未进入 open", openStarted.await(5, TimeUnit.SECONDS))
+            handler.closeAll()
+        } finally {
+            finishOpen.countDown()
+            worker.join(5000)
+        }
+
+        assertTrue("后台 open 未结束", !worker.isAlive)
+        assertNull(workerFailure.get())
+        assertEquals("activity_destroyed", result.errorCode)
+        assertNull(result.successValue)
+        assertEquals(listOf(19), gateway.closedFds)
+        assertEquals(0, handler.count())
+        handler.closeAll()
+        assertEquals(listOf(19), gateway.closedFds)
+    }
+
+    @Test
+    fun replyFailureClosesOwnedDescriptorAndDoesNotReplyAgain() {
+        val gateway = FakeSafFileDescriptorGateway(OpenedSafFileDescriptor(23, null))
+        val handler = SafFileDescriptorChannelHandler(gateway)
+        val failure = IllegalStateException("受控成功回复失败")
+        var successCalls = 0
+        var errorCalls = 0
+        val result = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) {
+                successCalls += 1
+                throw failure
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                errorCalls += 1
+            }
+            override fun notImplemented() = error("不应调用")
+        }
+
+        val actual = runCatching { handler.openReadOnly("content://fixture/audio", result) }.exceptionOrNull()
+
+        assertTrue(actual === failure)
+        assertEquals(1, successCalls)
+        assertEquals(0, errorCalls)
+        assertEquals(listOf(23), gateway.closedFds)
+        assertEquals(0, handler.count())
+    }
 }
 
 private class FakeSafFileDescriptorGateway(
@@ -101,9 +183,11 @@ private class FakeSafFileDescriptorGateway(
 ) : SafFileDescriptorGateway {
     val openCalls = mutableListOf<Pair<String, String>>()
     val closedFds = mutableListOf<Int>()
+    var beforeOpen: (() -> Unit)? = null
 
     override fun open(uriText: String, mode: String): OpenedSafFileDescriptor? {
         openCalls.add(uriText to mode)
+        beforeOpen?.invoke()
         openFailure?.let { throw it }
         return opened
     }

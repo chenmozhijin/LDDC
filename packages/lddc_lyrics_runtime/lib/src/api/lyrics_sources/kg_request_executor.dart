@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'package:crypto/crypto.dart';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import '../json_api_reader.dart';
+import '../../network/request_cancellation.dart';
 import 'http_content_decoder.dart';
 import 'kg_http_transport.dart';
 import 'lyrics_http_transport_stub.dart'
@@ -51,9 +53,8 @@ class KgRequestExecutorImpl implements KgRequestExecutor {
            (() => DateTime.now().millisecondsSinceEpoch ~/ 1000);
 
   static const List<String> _legacySearchDomains = <String>[
+    // 两个域名均已用 HTTPS 验证歌曲、专辑、歌单；其余域名证书主机名不匹配。
     'mobiles.kugou.com',
-    'msearchcdn.kugou.com',
-    'mobilecdnbj.kugou.com',
     'msearch.kugou.com',
   ];
 
@@ -190,7 +191,7 @@ class KgRequestExecutorImpl implements KgRequestExecutor {
 
     switch (searchType) {
       case SearchType.song:
-        uri = Uri.parse('http://$domain/api/v3/search/song');
+        uri = Uri.https(domain, '/api/v3/search/song');
         params = <String, String>{
           'showtype': '14',
           'highlight': '',
@@ -205,7 +206,7 @@ class KgRequestExecutorImpl implements KgRequestExecutor {
           'page': '$page',
         };
       case SearchType.songlist:
-        uri = Uri.parse('http://$domain/api/v3/search/special');
+        uri = Uri.https(domain, '/api/v3/search/special');
         params = <String, String>{
           'version': '9108',
           'highlight': '',
@@ -216,7 +217,7 @@ class KgRequestExecutorImpl implements KgRequestExecutor {
           'sver': '2',
         };
       case SearchType.album:
-        uri = Uri.parse('http://$domain/api/v3/search/album');
+        uri = Uri.https(domain, '/api/v3/search/album');
         params = <String, String>{
           'version': '9108',
           'iscorrection': '1',
@@ -280,6 +281,11 @@ class KgRequestExecutorImpl implements KgRequestExecutor {
         responseData['data'],
       )['dfid']?.toString().trim();
       _dfid = (dfid == null || dfid.isEmpty) ? '-' : dfid;
+    } on RequestCancelledException {
+      // 初始化失败可降级，主动取消与超时必须交还调用方的统一预算处理。
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } catch (error) {
       if (error is Error) {
         rethrow;

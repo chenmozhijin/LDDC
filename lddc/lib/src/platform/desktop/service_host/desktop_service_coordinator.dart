@@ -68,6 +68,16 @@ final class DesktopClientDisconnectedNotice extends DesktopServiceNotice {
   final List<int> instanceIds;
 }
 
+final class DesktopPersistenceFailedNotice extends DesktopServiceNotice {
+  const DesktopPersistenceFailedNotice({
+    required this.instanceId,
+    required this.kind,
+  });
+
+  final int instanceId;
+  final DesktopPersistenceFailureKind kind;
+}
+
 /// 面板宿主生命周期销毁口。
 abstract interface class DesktopPanelLifecycleDisposer {
   Future<void> destroyPanelsForInstance({
@@ -160,6 +170,10 @@ final class DesktopServiceCoordinator {
   Map<int, DesktopSessionState> get sessions =>
       Map<int, DesktopSessionState>.unmodifiable(_sessions);
 
+  /// 资源回收开始后禁止新 Panel 注册，避免删除流程漏掉迟到创建的句柄。
+  bool isInstanceBeingRemoved(int instanceId) =>
+      _disposing || _removingInstanceIds.contains(instanceId);
+
   void bindSelectorIntents() {
     if (_selectorIntentsBound) {
       return;
@@ -234,7 +248,7 @@ final class DesktopServiceCoordinator {
     required int hostWindowId,
   }) {
     final DesktopSessionState? state = _sessions[instanceId];
-    if (state == null) {
+    if (state == null || isInstanceBeingRemoved(instanceId)) {
       return;
     }
     final DesktopPanelState? current = state.panels[panelId];
@@ -258,7 +272,7 @@ final class DesktopServiceCoordinator {
     required bool visible,
   }) {
     final DesktopSessionState? state = _sessions[instanceId];
-    if (state == null) {
+    if (state == null || isInstanceBeingRemoved(instanceId)) {
       return;
     }
     final DesktopPanelState nextPanel = DesktopPanelState(
@@ -686,6 +700,20 @@ final class DesktopServiceCoordinator {
               state,
               lyricsPath: lyricsPath,
             ),
+          );
+        case DesktopPersistenceFailedFollowUp(
+          :final instanceId,
+          :final lyricsRevision,
+          :final kind,
+        ):
+          final DesktopSessionState? state = _sessions[instanceId];
+          if (state == null ||
+              state.lyricsRuntime.lyricsRevision != lyricsRevision ||
+              _noticesController.isClosed) {
+            continue;
+          }
+          _noticesController.add(
+            DesktopPersistenceFailedNotice(instanceId: instanceId, kind: kind),
           );
         case DesktopRestoreArtistTitleFollowUp(
           :final instanceId,

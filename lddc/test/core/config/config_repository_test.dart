@@ -177,9 +177,10 @@ void main() {
     test('load 会迁移 v0 配置并回写 v1 结果', () async {
       final _RecordingConfigStorage storage = _RecordingConfigStorage(
         <String, Object?>{
-          'lyrics_file_name_fmt': 'legacy_fmt',
-          'default_save_path': 'D:\\Lyrics',
-          'multi_search_sources': <String>['NE', 'QM'],
+          // 存储端口返回内部键；Python 外部键的解码由文件 codec 独立测试。
+          ConfigKey.lyricsFileNameFormat: 'legacy_fmt',
+          ConfigKey.storageDefaultSavePath: 'D:\\Lyrics',
+          ConfigKey.searchSources: <String>['NE', 'QM'],
           'legacy.custom': 'keep',
         },
       );

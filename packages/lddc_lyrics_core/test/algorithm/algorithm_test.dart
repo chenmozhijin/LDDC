@@ -341,6 +341,52 @@ void main() {
       );
     });
 
+    test('网易云按 Python 保留字面方括号，匹配到部分歌词时保留未匹配行', () {
+      final List<LyricsLine> yrc = <LyricsLine>[
+        _line(148690, 153120, '上一句'),
+        _line(153120, 157770, '[重复句'),
+        _line(218410, 222130, '重复句'),
+        _line(236060, 240800, '末句]'),
+        _line(250000, 251000, '字[面]内容'),
+      ];
+      final List<LyricsLine> lrc = <LyricsLine>[
+        _line(148800, 152480, '上一句'),
+        _line(152480, 157830, '重复句'),
+        _line(218680, 222020, '重复句'),
+        _line(234940, 240570, '末句'),
+        _line(250000, 251000, '字面内容'),
+      ];
+      final List<LyricsLine> translations = <LyricsLine>[
+        _line(148800, 152480, '上句译文'),
+        _line(152480, 157830, '第一次译文'),
+        _line(218680, 222020, '第二次译文'),
+        _line(234940, 240570, '末句译文'),
+        _line(250000, 251000, '不对应的内容'),
+      ];
+
+      expect(
+        lineMatcher.findClosestMatch(
+          yrc,
+          translations,
+          data3: lrc,
+          source: Source.ne,
+        ),
+        <int, int>{0: 0, 2: 1},
+      );
+    });
+
+    test('网易云重复句按逐行原文与译文的配对顺序映射', () {
+      expect(
+        lineMatcher.findClosestMatch(
+          [_line(100, 200, '重复句'), _line(1000, 1100, '重复句')],
+          [_line(101, 200, '第一次译文'), _line(1000, 1100, '第二次译文')],
+          data3: [_line(100, 200, '重复句'), _line(1000, 1100, '重复句')],
+          source: Source.ne,
+        ),
+        <int, int>{0: 1, 1: 0},
+      );
+    });
+
     test('QM 过滤空行后保留原始索引', () {
       final List<LyricsLine> qmWithEmptyOrig = <LyricsLine>[
         _emptyLine(0),

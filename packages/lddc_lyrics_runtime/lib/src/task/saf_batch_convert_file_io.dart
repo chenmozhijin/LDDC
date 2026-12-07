@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 
 import 'android_saf_ports.dart';
-import 'android_saf_save_paths.dart';
 import 'batch_convert_locations.dart';
+import 'file_save_target.dart';
 import 'batch_convert_usecase.dart';
 import 'lyrics_mime_types.dart';
 
@@ -19,9 +19,6 @@ final class SafBatchConvertFileIo implements BatchConvertFileIo {
     required this.contentPort,
     BatchConvertFileIo? localFileIo,
   }) : _localFileIo = localFileIo ?? const DefaultBatchConvertFileIo();
-
-  /// 单页枚举上限：与本地匹配的存在性检查保持同量级，避免大目录一次拉满。
-  static const int _pageLimit = 128;
 
   final AndroidSafTreePort treePort;
   final AndroidSafContentPort contentPort;
@@ -39,7 +36,7 @@ final class SafBatchConvertFileIo implements BatchConvertFileIo {
   @override
   Future<void> writeText({
     required BatchConvertSource source,
-    required BatchConvertTarget target,
+    required FileSaveTarget target,
     required String text,
     required bool allowOverwrite,
   }) async {
@@ -80,7 +77,7 @@ final class SafBatchConvertFileIo implements BatchConvertFileIo {
   }
 
   @override
-  Future<bool?> targetExists(BatchConvertTarget target) {
+  Future<bool?> targetExists(FileSaveTarget target) {
     if (target is LocalFileTarget) {
       return _localFileIo.targetExists(target);
     }
@@ -88,34 +85,8 @@ final class SafBatchConvertFileIo implements BatchConvertFileIo {
   }
 
   Future<bool?> _safTargetExists(SafDocumentTarget target) async {
-    final String? directoryUri = safDirectoryUri(
-      treeUri: target.target.treeUri,
-      directorySegments: target.target.directorySegments,
-    );
-    if (directoryUri == null) {
-      // 树 URI 或层级不合法：无法枚举，交由调用方按失败处理。
-      return null;
-    }
     try {
-      int offset = 0;
-      while (true) {
-        final AndroidSafTreePage page = await treePort.listChildrenPage(
-          uri: directoryUri,
-          offset: offset,
-          limit: _pageLimit,
-        );
-        for (final AndroidSafTreeEntry entry in page.entries) {
-          // 同名目录同样会让原生按 displayName 定位文件失败，因此目录也算"已存在"。
-          if (entry.displayName == target.fileName) {
-            return true;
-          }
-        }
-        final int? nextOffset = page.nextOffset;
-        if (nextOffset == null) {
-          return false;
-        }
-        offset = nextOffset;
-      }
+      return await target.existsIn(treePort);
     } catch (_) {
       // 枚举失败无法证明"不存在"：返回 null 让上层报错，而不是当作无冲突继续。
       return null;

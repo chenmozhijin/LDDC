@@ -1,3 +1,7 @@
+// Flutter 3.50 生成器仍包含旧组件委托；应用使用 i18n.dart 的独立包委托列表。
+// 仅忽略生成代码的弃用提示，业务代码仍接受完整静态检查。
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 import 'app_localizations.dart';
@@ -7,6 +11,55 @@ import 'app_localizations.dart';
 /// The translations for English (`en`).
 class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get settingsSafPermissionsTitle => 'Folder access';
+
+  @override
+  String get settingsDefaultSaveRootAuthorizationRequired =>
+      'LDDC needs folder access again. Choose the save folder with the folder picker.';
+
+  @override
+  String get settingsNoticeDefaultSaveRootAuthorizationFailed =>
+      'Folder access could not be saved. Choose the save folder with the folder picker.';
+
+  @override
+  String get settingsSafPermissionsDescription =>
+      'Releasing access stops tasks using this folder. Select the folder again to use it later.';
+
+  @override
+  String get settingsSafPermissionsRefresh => 'Refresh access';
+
+  @override
+  String get settingsSafPermissionsEmpty => 'No saved folder access.';
+
+  @override
+  String get settingsSafPermissionsLoadFailed =>
+      'Could not load folder access. Try again.';
+
+  @override
+  String get settingsSafPermissionsRelease => 'Release access';
+
+  @override
+  String get settingsSafPermissionsReleasing =>
+      'Stopping related tasks and releasing access…';
+
+  @override
+  String get settingsSafPermissionsReleased => 'Folder access released';
+
+  @override
+  String get settingsSafPermissionsReleaseFailed =>
+      'Could not release access. Try again.';
+
+  @override
+  String get safPermissionRevoked =>
+      'Folder access is no longer valid. Select the affected folder again.';
+
+  @override
+  String get safPermissionRead => 'Read';
+
+  @override
+  String get safPermissionWrite => 'Write';
 
   @override
   String get commonSelectedFolder => 'Selected folder';
@@ -25,6 +78,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get commonFailed => 'Failed';
+
+  @override
+  String get commonCustom => 'Custom';
 
   @override
   String get commonSkipped => 'Skipped';
@@ -967,6 +1023,31 @@ class AppLocalizationsEn extends AppLocalizations {
       'The batch conversion page encountered an error';
 
   @override
+  String batchConvertPageImportFilesFailed(String detail) {
+    return 'Could not import files: $detail';
+  }
+
+  @override
+  String batchConvertPageSelectDirectoryFailed(String detail) {
+    return 'Could not select a folder: $detail';
+  }
+
+  @override
+  String batchConvertPageImportSafDirectoryFailed(String detail) {
+    return 'Could not import the selected folder: $detail';
+  }
+
+  @override
+  String batchConvertPageScanDirectoryFailed(String detail) {
+    return 'Could not scan the folder: $detail';
+  }
+
+  @override
+  String batchConvertPageScanFailed(String detail) {
+    return 'Folder scan failed: $detail';
+  }
+
+  @override
   String get batchConvertRetryImport => 'Import Again';
 
   @override
@@ -1240,6 +1321,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchTableStatusNoResults => 'No matching results found';
+
+  @override
+  String get searchTableStatusStopped =>
+      'Search stopped. Search the current keyword again.';
 
   @override
   String get searchTableStatusEmptyList => 'The list is empty';
@@ -2457,10 +2542,54 @@ class AppLocalizationsEn extends AppLocalizations {
   String get desktopWindowInfoInstrumental => 'Instrumental';
 
   @override
+  String get desktopLyricsAutoFetching => 'Fetching lyrics automatically...';
+
+  @override
+  String get desktopLyricsAutoFetchPlainText =>
+      'The automatically fetched lyrics are plain text and cannot be displayed.';
+
+  @override
+  String get desktopLyricsInstrumental => 'Instrumental';
+
+  @override
+  String get desktopLyricsMissingSongInfo =>
+      'No title or file name was available, so lyrics could not be fetched automatically.';
+
+  @override
   String get desktopWindowControlConnectionLost =>
       'The player connection was lost. The action was not performed.';
 
   @override
   String get desktopWindowClientDisconnected =>
       'The player connection was lost. Desktop lyrics were closed.';
+
+  @override
+  String get desktopWindowRemoteLyricsSaveFailed =>
+      'Could not save the downloaded lyrics automatically.';
+
+  @override
+  String get desktopWindowLibraryLinkSaveFailed =>
+      'Could not update the song\'s linked lyrics settings.';
+
+  @override
+  String get lyricsOffsetDecreaseTooltip => 'Decrease lyric offset by 100 ms';
+
+  @override
+  String get lyricsOffsetIncreaseTooltip => 'Increase lyric offset by 100 ms';
+
+  @override
+  String get localMatchQueueMoreActions => 'More queue actions';
+
+  @override
+  String get localMatchScoreDecrease => 'Decrease minimum match score';
+
+  @override
+  String get localMatchScoreIncrease => 'Increase minimum match score';
+
+  @override
+  String get openLyricsClearSessionTitle => 'Clear current session?';
+
+  @override
+  String get openLyricsClearSessionMessage =>
+      'This closes the current lyrics session. Unsaved changes will be lost.';
 }

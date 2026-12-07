@@ -1,89 +1,27 @@
-import 'dart:collection';
-
-import 'package:path/path.dart' as p;
-
+import 'dart:async';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
-import '../audio_tag/audio_file_extensions.dart';
 import '../parser/cue_parser.dart';
 import 'android_saf_ports.dart';
 import 'local_match_usecase.dart';
+import 'saf_scan_index.dart';
 
-/// Android SAF 扫描阶段。
-///
-/// 扫描分两遍进行：第一遍只处理外部 CUE 并统计音频，第二遍才
-/// 逐个解析音频。这样可以保留“CUE 优先且覆盖的音频不重复入队”
-/// 的业务语义，同时不需要把整棵目录的文件列表留在内存中。
 enum AndroidSafScanStage { cueParsing, audioParsing }
 
-/// Android SAF 待扫描目录页。
-class AndroidSafQueuedDirectory {
-  const AndroidSafQueuedDirectory({
-    required this.uri,
-    required this.relativeDirectoryPath,
-    this.offset = 0,
-  });
-
-  final String uri;
-  final String relativeDirectoryPath;
-  final int offset;
-
-  AndroidSafQueuedDirectory nextPage(int nextOffset) {
-    return AndroidSafQueuedDirectory(
-      uri: uri,
-      relativeDirectoryPath: relativeDirectoryPath,
-      offset: nextOffset,
-    );
-  }
-}
-
-/// Android SAF 扫描出的待处理文件。
-class AndroidSafDiscoveredFile {
-  const AndroidSafDiscoveredFile({
-    required this.uri,
-    required this.relativePath,
-    required this.displayName,
-  });
-
-  final String uri;
-  final String relativePath;
-  final String displayName;
-}
-
-/// Android SAF 扫描恢复检查点。
-///
-/// 检查点只保留尚未处理的目录页和当前页文件。已经输出的
-/// `LocalMatchSongEntry` 由上层批处理检查点保管，不会在扫描检查点内
-/// 再复制一份。已访问 URI 集合用于防止目录环和重复文档。
+/// 暂停只保留固定数量的位置与计数，不能复制整树URI/排除集合。
+/// 索引退出即删除，恢复重建并重放已完成CUE的排除效果，不重复输出。
 class AndroidSafScanCheckpoint {
-  AndroidSafScanCheckpoint({
+  const AndroidSafScanCheckpoint({
     required this.rootTreeUri,
     required this.stage,
-    required List<AndroidSafQueuedDirectory> pendingDirectories,
-    required List<AndroidSafDiscoveredFile> pendingFiles,
-    required List<String> visitedDirectoryUris,
-    required List<String> seenFileUris,
-    required List<String> excludedAudioUris,
-    required this.discoveredCueFileCount,
-    required this.discoveredAudioFileCount,
+    required this.lastCueId,
+    required this.lastAudioId,
     required this.processedCueFileCount,
     required this.processedAudioFileCount,
-  }) : pendingDirectories = List<AndroidSafQueuedDirectory>.unmodifiable(
-         pendingDirectories,
-       ),
-       pendingFiles = List<AndroidSafDiscoveredFile>.unmodifiable(pendingFiles),
-       visitedDirectoryUris = List<String>.unmodifiable(visitedDirectoryUris),
-       seenFileUris = List<String>.unmodifiable(seenFileUris),
-       excludedAudioUris = List<String>.unmodifiable(excludedAudioUris);
-
+  });
   final String rootTreeUri;
   final AndroidSafScanStage stage;
-  final List<AndroidSafQueuedDirectory> pendingDirectories;
-  final List<AndroidSafDiscoveredFile> pendingFiles;
-  final List<String> visitedDirectoryUris;
-  final List<String> seenFileUris;
-  final List<String> excludedAudioUris;
-  final int discoveredCueFileCount;
-  final int discoveredAudioFileCount;
+  final int lastCueId;
+  final int lastAudioId;
   final int processedCueFileCount;
   final int processedAudioFileCount;
 }
@@ -104,26 +42,21 @@ class AndroidSafLocalMatchGetInfosResult {
   final AndroidSafScanCheckpoint? checkpoint;
 }
 
-/// Android SAF 本地匹配阶段一（目录扫描 + CUE/音频解析）。
-///
-/// 实现采用“分页目录 + 两遍遍历 + 条目批次回调”：
-/// 1. 单次 MethodChannel 最多返回 128 个直接子项。
-/// 2. 当前页的 CUE/音频处理完后才请求下一页。
-/// 3. 生成的歌曲条目最多以 64 条为一批交给上层。
-/// 4. 取消时检查点保留当前未处理部分，恢复后不重复也不跳过。
+/// 目录只枚举一次并落到同一作业索引，随后按128行批次处理CUE和普通音频。
+/// 成功、异常与暂停均释放索引，不保留整树Dart元数据或暂停数据库资源。
 class AndroidSafLocalMatchGetInfosUseCase {
   AndroidSafLocalMatchGetInfosUseCase({
     required this._treePort,
     required this._contentPort,
     required this._audioMetadataPort,
-  });
+    Future<SafScanIndex> Function()? indexFactory,
+  }) : _indexFactory = indexFactory ?? SafScanIndex.create;
 
   final AndroidSafTreePort _treePort;
   final AndroidSafContentPort _contentPort;
   final AndroidSafAudioMetadataPort _audioMetadataPort;
-
+  final Future<SafScanIndex> Function() _indexFactory;
   static const int _maxCueBytes = 1024 * 1024;
-  static const int _directoryPageSize = 128;
   static const int _entryBatchSize = 64;
 
   Future<AndroidSafLocalMatchGetInfosResult> run({
@@ -134,45 +67,39 @@ class AndroidSafLocalMatchGetInfosUseCase {
     LocalMatchSongEntryBatchCallback? onEntries,
     bool collectEntries = true,
   }) async {
-    final LocalMatchCancellationToken token =
-        cancellationToken ?? LocalMatchCancellationToken();
-    final _AndroidSafScanMutableState state = _createInitialState(
-      rootTree: rootTree,
-      checkpoint: checkpoint,
-    );
-    final List<String> errors = <String>[];
-    final List<LocalMatchSongEntry> entries = <LocalMatchSongEntry>[];
-    final List<LocalMatchSongEntry> pendingEntries = <LocalMatchSongEntry>[];
-    final _AndroidSafRunCache cache = _AndroidSafRunCache();
+    if (checkpoint != null && checkpoint.rootTreeUri != rootTree.uri) {
+      throw ArgumentError('checkpoint与当前rootTree不匹配');
+    }
+    final token = cancellationToken ?? LocalMatchCancellationToken();
+    var stage = checkpoint?.stage ?? AndroidSafScanStage.cueParsing;
+    var lastCueId = checkpoint?.lastCueId ?? 0;
+    var lastAudioId = checkpoint?.lastAudioId ?? 0;
+    var processedCue = checkpoint?.processedCueFileCount ?? 0;
+    var processedAudio = checkpoint?.processedAudioFileCount ?? 0;
+    final errors = <String>[];
+    final entries = <LocalMatchSongEntry>[];
+    final pendingEntries = <LocalMatchSongEntry>[];
+    final cache = _AndroidSafRunCache();
+    SafScanIndex? ownedIndex;
 
     Future<void> flushEntries() async {
-      if (pendingEntries.isEmpty) {
-        return;
-      }
-      final List<LocalMatchSongEntry> batch =
-          List<LocalMatchSongEntry>.unmodifiable(pendingEntries);
+      if (pendingEntries.isEmpty) return;
+      final batch = List<LocalMatchSongEntry>.unmodifiable(pendingEntries);
       pendingEntries.clear();
       await onEntries?.call(batch);
     }
 
-    Future<void> publishEntries(Iterable<LocalMatchSongEntry> values) async {
-      for (final LocalMatchSongEntry entry in values) {
-        if (collectEntries) {
-          entries.add(entry);
-        }
+    Future<void> publishEntries(List<LocalMatchSongEntry> values) async {
+      for (final entry in values) {
+        if (collectEntries) entries.add(entry);
         if (onEntries != null) {
           pendingEntries.add(entry);
-          if (pendingEntries.length >= _entryBatchSize) {
-            await flushEntries();
-          }
+          if (pendingEntries.length == _entryBatchSize) await flushEntries();
         }
       }
     }
 
-    Future<AndroidSafLocalMatchGetInfosResult> finish({
-      required bool cancelled,
-      required AndroidSafScanCheckpoint? resultCheckpoint,
-    }) async {
+    Future<AndroidSafLocalMatchGetInfosResult> finish(bool cancelled) async {
       await flushEntries();
       onProgress?.call(
         const LocalMatchGetInfosProgress(text: '', value: 0, maxValue: 0),
@@ -181,120 +108,206 @@ class AndroidSafLocalMatchGetInfosUseCase {
         entries: entries,
         errors: errors,
         cancelled: cancelled,
-        checkpoint: resultCheckpoint,
+        checkpoint: cancelled
+            ? AndroidSafScanCheckpoint(
+                rootTreeUri: rootTree.uri,
+                stage: stage,
+                lastCueId: lastCueId,
+                lastAudioId: lastAudioId,
+                processedCueFileCount: processedCue,
+                processedAudioFileCount: processedAudio,
+              )
+            : null,
       );
     }
 
     onProgress?.call(
       const LocalMatchGetInfosProgress(text: '遍历文件...', value: 0, maxValue: 0),
     );
-
     try {
-      while (true) {
-        if (token.isCancelled) {
-          // finish 会异步冲刷最后一批条目；必须等待完成后再进入 finally 清理
-          // 扫描缓存，保证取消结果不会遗漏已经解析但尚未发布的歌曲。
-          return await finish(
-            cancelled: true,
-            resultCheckpoint: _toCheckpoint(state),
-          );
-        }
+      _throwIfCancelled(token);
+      final index = ownedIndex = await _indexFactory();
+      await index.addRoot(rootTree.uri);
+      await _buildIndex(
+        index,
+        token: token,
+        errors: errors,
+        onProgress: onProgress,
+      );
+      final cueCount = await index.count(SafIndexedKind.cue);
+      final audioCount = await index.count(SafIndexedKind.audio);
+      final total = cueCount + audioCount;
 
-        if (state.pendingFiles.isNotEmpty) {
-          final AndroidSafDiscoveredFile file = state.pendingFiles.first;
-          final bool isCueStage = state.stage == AndroidSafScanStage.cueParsing;
-          final int completedBefore = isCueStage
-              ? state.processedCueFileCount
-              : state.discoveredCueFileCount + state.processedAudioFileCount;
-          final int progressTotal =
-              state.discoveredCueFileCount + state.discoveredAudioFileCount;
-          onProgress?.call(
-            LocalMatchGetInfosProgress(
-              text: isCueStage
-                  ? '解析cue${file.displayName}...'
-                  : '解析歌曲文件${file.displayName}...',
-              value: completedBefore,
-              maxValue: progressTotal,
-            ),
-          );
-
-          bool completed = false;
-          try {
-            final List<LocalMatchSongEntry> produced = isCueStage
-                ? await _processExternalCue(
-                    file: file,
-                    rootTree: rootTree,
-                    state: state,
-                    cache: cache,
-                    token: token,
-                    errors: errors,
-                  )
-                : await _processAudio(
-                    file: file,
-                    rootTree: rootTree,
-                    state: state,
-                    cache: cache,
-                    token: token,
-                    errors: errors,
-                  );
-            await publishEntries(produced);
-            completed = true;
-          } on _AndroidSafScanCancelled {
-            // 解析过程中收到取消信号时也要先等待尾批发布完成，随后由外层
-            // finally 清理短生命周期缓存，避免返回结果与进度回调发生竞态。
-            return await finish(
-              cancelled: true,
-              resultCheckpoint: _toCheckpoint(state),
-            );
-          } on Exception catch (error) {
-            errors.add('${error.runtimeType}: $error');
-            completed = true;
-          } finally {
-            cache.clear();
+      // 暂停索引已删除，恢复只重放排除效果，不重复发布旧歌曲与旧错误。
+      // 外部目录改变时不承诺跨恢复快照，延续现有暂停合同。
+      if (lastCueId > 0 || stage == AndroidSafScanStage.audioParsing) {
+        await for (final batch in index.files(
+          SafIndexedKind.cue,
+          throughId: stage == AndroidSafScanStage.cueParsing ? lastCueId : null,
+        )) {
+          for (final file in batch) {
+            _throwIfCancelled(token);
+            try {
+              await _processExternalCue(
+                file: file,
+                rootTree: rootTree,
+                index: index,
+                cache: cache,
+                token: token,
+                errors: <String>[],
+              );
+            } on _AndroidSafScanCancelled {
+              rethrow;
+            } on SafScanIndexException {
+              rethrow;
+            } on Exception {
+              // 上次已报告并完成计数的坏CUE不再次报告，也不排除关联音频。
+            } finally {
+              cache.clear();
+            }
           }
-
-          if (completed) {
-            state.pendingFiles.removeFirst();
-            if (isCueStage) {
-              state.processedCueFileCount += 1;
+        }
+      }
+      while (true) {
+        final cueStage = stage == AndroidSafScanStage.cueParsing;
+        await for (final batch in index.files(
+          cueStage ? SafIndexedKind.cue : SafIndexedKind.audio,
+          afterId: cueStage ? lastCueId : lastAudioId,
+        )) {
+          for (final file in batch) {
+            _throwIfCancelled(token);
+            final completed = cueStage
+                ? processedCue
+                : cueCount + processedAudio;
+            final text = cueStage
+                ? '解析cue${file.displayName}...'
+                : '解析歌曲文件${file.displayName}...';
+            onProgress?.call(
+              LocalMatchGetInfosProgress(
+                text: text,
+                value: completed,
+                maxValue: total,
+              ),
+            );
+            _throwIfCancelled(token);
+            List<LocalMatchSongEntry> produced = const [];
+            try {
+              produced = cueStage
+                  ? await _processExternalCue(
+                      file: file,
+                      rootTree: rootTree,
+                      index: index,
+                      cache: cache,
+                      token: token,
+                      errors: errors,
+                    )
+                  : await _processAudio(
+                      file: file,
+                      rootTree: rootTree,
+                      index: index,
+                      cache: cache,
+                      token: token,
+                      errors: errors,
+                    );
+            } on _AndroidSafScanCancelled {
+              rethrow;
+            } on SafScanIndexException {
+              rethrow;
+            } on Exception catch (error) {
+              errors.add('${file.uri}: ${error.runtimeType}: $error');
+            } finally {
+              cache.clear();
+            }
+            // 只有文件读取/解析可以逐项隔离；消费者失败必须终止整个作业，
+            // 否则已交付部分会被误报为坏歌曲并继续运行，最终还可能返回“成功”。
+            await publishEntries(produced);
+            if (cueStage) {
+              processedCue += 1;
+              lastCueId = file.id;
             } else {
-              state.processedAudioFileCount += 1;
+              processedAudio += 1;
+              lastAudioId = file.id;
             }
             onProgress?.call(
               LocalMatchGetInfosProgress(
-                text: isCueStage
-                    ? '解析cue${file.displayName}...'
-                    : '解析歌曲文件${file.displayName}...',
-                value: completedBefore + 1,
-                maxValue: progressTotal,
+                text: text,
+                value: completed + 1,
+                maxValue: total,
               ),
             );
           }
-          continue;
         }
-
-        if (state.pendingDirectories.isNotEmpty) {
-          await _loadNextDirectoryPage(state: state, errors: errors);
-          continue;
-        }
-
-        if (state.stage == AndroidSafScanStage.cueParsing) {
-          state.startAudioPhase();
-          continue;
-        }
-
-        // 正常结束同样等待尾批和结束进度完成，再释放本轮扫描缓存。
-        return await finish(cancelled: false, resultCheckpoint: null);
+        if (!cueStage) break;
+        stage = AndroidSafScanStage.audioParsing;
       }
+      return await finish(false);
+    } on _AndroidSafScanCancelled {
+      return await finish(true);
     } finally {
       cache.clear();
+      await ownedIndex?.close();
+    }
+  }
+
+  Future<void> _buildIndex(
+    SafScanIndex index, {
+    required LocalMatchCancellationToken token,
+    required List<String> errors,
+    LocalMatchGetInfosProgressCallback? onProgress,
+  }) async {
+    var visitedRows = 0;
+    while (true) {
+      _throwIfCancelled(token);
+      final directory = await index.nextDirectory();
+      if (directory == null) return;
+      await index.markDirectoryScanned(directory.id);
+      final iterator = StreamIterator(
+        _treePort.listChildren(uri: directory.uri),
+      );
+      try {
+        while (true) {
+          _throwIfCancelled(token);
+          final bool available;
+          try {
+            available = await iterator.moveNext();
+          } on Exception catch (error) {
+            errors.add('${directory.uri}: ${error.runtimeType}: $error');
+            break;
+          }
+          _throwIfCancelled(token);
+          if (!available) break;
+          final children = <AndroidSafTreeEntry>[...iterator.current]
+            ..sort((a, b) {
+              final order = a.displayName.compareTo(b.displayName);
+              return order != 0 ? order : a.uri.compareTo(b.uri);
+            });
+          for (final child in children) {
+            if (!child.isDirectory && !child.isFile) {
+              errors.add('目录项既不是文件也不是目录：${child.displayName} (${child.uri})');
+            }
+          }
+          // 索引写入故障不能被provider错误隔离吞掉，必须终止整个作业。
+          await index.addChildren(directory.relativePath, children);
+          visitedRows += children.length;
+          // 建索引期间总量未知，沿用不确定进度；每块结束反馈一次，避免大树无响应感。
+          onProgress?.call(
+            LocalMatchGetInfosProgress(
+              text: '遍历文件...',
+              value: visitedRows,
+              maxValue: 0,
+            ),
+          );
+        }
+      } finally {
+        await iterator.cancel();
+      }
     }
   }
 
   Future<List<LocalMatchSongEntry>> _processExternalCue({
-    required AndroidSafDiscoveredFile file,
+    required SafIndexedFile file,
     required AndroidSafTreeToken rootTree,
-    required _AndroidSafScanMutableState state,
+    required SafScanIndex index,
     required _AndroidSafRunCache cache,
     required LocalMatchCancellationToken token,
     required List<String> errors,
@@ -308,7 +321,7 @@ class AndroidSafLocalMatchGetInfosUseCase {
     final _AndroidSafResolvedCueFiles resolved = await _resolveCueFiles(
       cue: cue,
       cueFileRelativePath: file.relativePath,
-      rootTreeUri: rootTree.uri,
+      index: index,
       token: token,
     );
     await _warmupDurationCache(
@@ -318,8 +331,9 @@ class AndroidSafLocalMatchGetInfosUseCase {
       errors: errors,
     );
     _throwIfCancelled(token);
-    state.excludedAudioUris.addAll(resolved.referencedAudioUris);
-    return cue
+    // 只有整份 CUE 成功转换后才排除其音频；缺少 INDEX 等格式错误时，
+    // 关联歌曲仍须进入后面的普通音频扫描，不能因提前读取过时长而消失。
+    final entries = cue
         .toSongInfos(
           durationResolver: (String uri) => cache.durations[uri],
           audioPathResolver: resolved.resolve,
@@ -329,6 +343,7 @@ class AndroidSafLocalMatchGetInfosUseCase {
           (SongInfo song) => LocalMatchSongEntry(
             songInfo: song,
             rootPath: rootTree.uri,
+            safRelativePath: resolved.displayPathFor(song.path),
             displayPath: buildAndroidSafDisplayPath(
               treeLabel: rootTree.displayName ?? '',
               relativePath: resolved.displayPathFor(song.path) ?? '',
@@ -336,17 +351,19 @@ class AndroidSafLocalMatchGetInfosUseCase {
           ),
         )
         .toList(growable: false);
+    await index.excludeAudio(resolved.referencedAudioUris);
+    return entries;
   }
 
   Future<List<LocalMatchSongEntry>> _processAudio({
-    required AndroidSafDiscoveredFile file,
+    required SafIndexedFile file,
     required AndroidSafTreeToken rootTree,
-    required _AndroidSafScanMutableState state,
+    required SafScanIndex index,
     required _AndroidSafRunCache cache,
     required LocalMatchCancellationToken token,
     required List<String> errors,
   }) async {
-    if (state.excludedAudioUris.contains(file.uri)) {
+    if (file.excluded) {
       return const <LocalMatchSongEntry>[];
     }
     _throwIfCancelled(token);
@@ -364,7 +381,7 @@ class AndroidSafLocalMatchGetInfosUseCase {
       final _AndroidSafResolvedCueFiles resolved = await _resolveCueFiles(
         cue: cue,
         cueFileRelativePath: file.relativePath,
-        rootTreeUri: rootTree.uri,
+        index: index,
         token: token,
       );
       await _warmupDurationCache(
@@ -384,6 +401,7 @@ class AndroidSafLocalMatchGetInfosUseCase {
             (SongInfo song) => LocalMatchSongEntry(
               songInfo: song,
               rootPath: rootTree.uri,
+              safRelativePath: resolved.displayPathFor(song.path),
               displayPath: buildAndroidSafDisplayPath(
                 treeLabel: rootTree.displayName ?? '',
                 relativePath: resolved.displayPathFor(song.path) ?? '',
@@ -405,6 +423,7 @@ class AndroidSafLocalMatchGetInfosUseCase {
           id: metadata.trackNumber?.toString(),
         ),
         rootPath: rootTree.uri,
+        safRelativePath: file.relativePath,
         displayPath: buildAndroidSafDisplayPath(
           treeLabel: rootTree.displayName ?? '',
           relativePath: file.relativePath,
@@ -416,160 +435,22 @@ class AndroidSafLocalMatchGetInfosUseCase {
   Future<_AndroidSafResolvedCueFiles> _resolveCueFiles({
     required CueData cue,
     required String cueFileRelativePath,
-    required String rootTreeUri,
+    required SafScanIndex index,
     required LocalMatchCancellationToken token,
   }) async {
-    final _AndroidSafAudioResolver resolver = _AndroidSafAudioResolver(
-      treePort: _treePort,
-      rootTreeUri: rootTreeUri,
-      pageSize: _directoryPageSize,
-    );
-    final Map<CueAudioFile, String?> uriByFile = <CueAudioFile, String?>{};
-    final Map<String, String> displayPathByUri = <String, String>{};
-    for (final CueAudioFile audioFile in cue.files) {
+    final uriByFile = <CueAudioFile, String?>{};
+    final displayPathByUri = <String, String>{};
+    for (final audioFile in cue.files) {
       _throwIfCancelled(token);
-      final String? resolvedUri = await resolver.resolve(
-        cueFileRelativePath: cueFileRelativePath,
-        cueFileReference: audioFile.filename,
+      final match = await index.resolveAudio(
+        cueFileRelativePath,
+        audioFile.filename,
       );
-      uriByFile[audioFile] = resolvedUri;
-      if (resolvedUri != null) {
-        // CUE 里声明的位置就是用户认知中的位置：用它拼可读文本。
-        displayPathByUri[resolvedUri] = joinAndroidSafRelativePath(
-          p.posix.dirname(cueFileRelativePath) == '.'
-              ? ''
-              : p.posix.dirname(cueFileRelativePath),
-          audioFile.filename,
-        );
-      }
+      _throwIfCancelled(token);
+      uriByFile[audioFile] = match?.uri;
+      if (match != null) displayPathByUri[match.uri] = match.relativePath;
     }
-    _throwIfCancelled(token);
     return _AndroidSafResolvedCueFiles(uriByFile, displayPathByUri);
-  }
-
-  Future<void> _loadNextDirectoryPage({
-    required _AndroidSafScanMutableState state,
-    required List<String> errors,
-  }) async {
-    final AndroidSafQueuedDirectory directory = state.pendingDirectories
-        .removeFirst();
-    if (directory.offset == 0) {
-      state.queuedDirectoryUris.remove(directory.uri);
-      if (!state.visitedDirectoryUris.add(directory.uri)) {
-        return;
-      }
-    }
-
-    try {
-      final AndroidSafTreePage page = await _treePort.listChildrenPage(
-        uri: directory.uri,
-        offset: directory.offset,
-        limit: _directoryPageSize,
-      );
-      final List<AndroidSafTreeEntry>
-      children = <AndroidSafTreeEntry>[...page.entries]
-        ..sort((AndroidSafTreeEntry left, AndroidSafTreeEntry right) {
-          final int nameCompare = left.displayName.compareTo(right.displayName);
-          return nameCompare != 0 ? nameCompare : left.uri.compareTo(right.uri);
-        });
-
-      final int? nextOffset = page.nextOffset;
-      if (nextOffset != null) {
-        state.pendingDirectories.addFirst(directory.nextPage(nextOffset));
-      }
-
-      for (final AndroidSafTreeEntry child in children) {
-        final String relativePath = joinAndroidSafRelativePath(
-          directory.relativeDirectoryPath,
-          child.displayName,
-        );
-        if (child.isDirectory) {
-          if (!state.visitedDirectoryUris.contains(child.uri) &&
-              state.queuedDirectoryUris.add(child.uri)) {
-            state.pendingDirectories.addLast(
-              AndroidSafQueuedDirectory(
-                uri: child.uri,
-                relativeDirectoryPath: relativePath,
-              ),
-            );
-          }
-          continue;
-        }
-        if (!child.isFile) {
-          // 端口契约上"目录/文件"必有一真。两者皆假的实现（异常 provider、旧式目录
-          // MIME）过去会被这里静默跳过：若是目录，整棵子树会无声消失且没有任何错误，
-          // 所以必须留下记录而不是 continue 了事。
-          errors.add('目录项既不是文件也不是目录：${child.displayName} (${child.uri})');
-          continue;
-        }
-        if (!state.seenFileUris.add(child.uri)) {
-          continue;
-        }
-
-        final String extension = p.extension(child.displayName).toLowerCase();
-        final bool isCue = extension == '.cue';
-        final bool isAudio = _isSupportedAudioName(child.displayName);
-        if (state.stage == AndroidSafScanStage.cueParsing) {
-          if (isCue) {
-            state.discoveredCueFileCount += 1;
-            state.pendingFiles.addLast(
-              AndroidSafDiscoveredFile(
-                uri: child.uri,
-                relativePath: relativePath,
-                displayName: child.displayName,
-              ),
-            );
-          } else if (isAudio) {
-            state.discoveredAudioFileCount += 1;
-          }
-          continue;
-        }
-        if (isAudio) {
-          state.pendingFiles.addLast(
-            AndroidSafDiscoveredFile(
-              uri: child.uri,
-              relativePath: relativePath,
-              displayName: child.displayName,
-            ),
-          );
-        }
-      }
-    } on Exception catch (error) {
-      errors.add('${error.runtimeType}: $error');
-    }
-  }
-
-  _AndroidSafScanMutableState _createInitialState({
-    required AndroidSafTreeToken rootTree,
-    required AndroidSafScanCheckpoint? checkpoint,
-  }) {
-    if (checkpoint == null) {
-      return _AndroidSafScanMutableState.initial(rootTree.uri);
-    }
-    if (checkpoint.rootTreeUri != rootTree.uri) {
-      throw ArgumentError.value(
-        checkpoint.rootTreeUri,
-        'checkpoint.rootTreeUri',
-        'checkpoint 与当前 rootTree 不匹配',
-      );
-    }
-    return _AndroidSafScanMutableState.fromCheckpoint(checkpoint);
-  }
-
-  AndroidSafScanCheckpoint _toCheckpoint(_AndroidSafScanMutableState state) {
-    return AndroidSafScanCheckpoint(
-      rootTreeUri: state.rootTreeUri,
-      stage: state.stage,
-      pendingDirectories: state.pendingDirectories.toList(growable: false),
-      pendingFiles: state.pendingFiles.toList(growable: false),
-      visitedDirectoryUris: state.visitedDirectoryUris.toList(growable: false),
-      seenFileUris: state.seenFileUris.toList(growable: false),
-      excludedAudioUris: state.excludedAudioUris.toList(growable: false),
-      discoveredCueFileCount: state.discoveredCueFileCount,
-      discoveredAudioFileCount: state.discoveredAudioFileCount,
-      processedCueFileCount: state.processedCueFileCount,
-      processedAudioFileCount: state.processedAudioFileCount,
-    );
   }
 
   Future<void> _warmupDurationCache(
@@ -625,110 +506,6 @@ class AndroidSafLocalMatchGetInfosUseCase {
   }
 }
 
-final class _AndroidSafScanMutableState {
-  _AndroidSafScanMutableState({
-    required this.rootTreeUri,
-    required this.stage,
-    required this.pendingDirectories,
-    required this.pendingFiles,
-    required this.visitedDirectoryUris,
-    required this.seenFileUris,
-    required this.excludedAudioUris,
-    required this.discoveredCueFileCount,
-    required this.discoveredAudioFileCount,
-    required this.processedCueFileCount,
-    required this.processedAudioFileCount,
-  }) : queuedDirectoryUris = pendingDirectories
-           .where((AndroidSafQueuedDirectory item) => item.offset == 0)
-           .map((AndroidSafQueuedDirectory item) => item.uri)
-           .toSet();
-
-  factory _AndroidSafScanMutableState.initial(String rootTreeUri) {
-    return _AndroidSafScanMutableState(
-      rootTreeUri: rootTreeUri,
-      stage: AndroidSafScanStage.cueParsing,
-      pendingDirectories: Queue<AndroidSafQueuedDirectory>.from(
-        <AndroidSafQueuedDirectory>[
-          AndroidSafQueuedDirectory(
-            uri: rootTreeUri,
-            relativeDirectoryPath: '',
-          ),
-        ],
-      ),
-      pendingFiles: Queue<AndroidSafDiscoveredFile>(),
-      visitedDirectoryUris: <String>{},
-      seenFileUris: <String>{},
-      excludedAudioUris: <String>{},
-      discoveredCueFileCount: 0,
-      discoveredAudioFileCount: 0,
-      processedCueFileCount: 0,
-      processedAudioFileCount: 0,
-    );
-  }
-
-  factory _AndroidSafScanMutableState.fromCheckpoint(
-    AndroidSafScanCheckpoint checkpoint,
-  ) {
-    return _AndroidSafScanMutableState(
-      rootTreeUri: checkpoint.rootTreeUri,
-      stage: checkpoint.stage,
-      pendingDirectories: Queue<AndroidSafQueuedDirectory>.from(
-        checkpoint.pendingDirectories,
-      ),
-      pendingFiles: Queue<AndroidSafDiscoveredFile>.from(
-        checkpoint.pendingFiles,
-      ),
-      visitedDirectoryUris: Set<String>.from(checkpoint.visitedDirectoryUris),
-      seenFileUris: <String>{
-        ...checkpoint.seenFileUris,
-        ...checkpoint.pendingFiles.map(
-          (AndroidSafDiscoveredFile file) => file.uri,
-        ),
-      },
-      excludedAudioUris: Set<String>.from(checkpoint.excludedAudioUris),
-      discoveredCueFileCount: checkpoint.discoveredCueFileCount,
-      discoveredAudioFileCount: checkpoint.discoveredAudioFileCount,
-      processedCueFileCount: checkpoint.processedCueFileCount.clamp(
-        0,
-        checkpoint.discoveredCueFileCount,
-      ),
-      processedAudioFileCount: checkpoint.processedAudioFileCount.clamp(
-        0,
-        checkpoint.discoveredAudioFileCount,
-      ),
-    );
-  }
-
-  final String rootTreeUri;
-  AndroidSafScanStage stage;
-  final Queue<AndroidSafQueuedDirectory> pendingDirectories;
-  final Queue<AndroidSafDiscoveredFile> pendingFiles;
-  final Set<String> visitedDirectoryUris;
-  final Set<String> queuedDirectoryUris;
-  final Set<String> seenFileUris;
-  final Set<String> excludedAudioUris;
-  int discoveredCueFileCount;
-  int discoveredAudioFileCount;
-  int processedCueFileCount;
-  int processedAudioFileCount;
-
-  void startAudioPhase() {
-    stage = AndroidSafScanStage.audioParsing;
-    pendingDirectories
-      ..clear()
-      ..add(
-        AndroidSafQueuedDirectory(uri: rootTreeUri, relativeDirectoryPath: ''),
-      );
-    pendingFiles.clear();
-    visitedDirectoryUris.clear();
-    queuedDirectoryUris
-      ..clear()
-      ..add(rootTreeUri);
-    seenFileUris.clear();
-    processedAudioFileCount = 0;
-  }
-}
-
 final class _AndroidSafRunCache {
   final Map<String, AndroidSafAudioMetadata> metadata =
       <String, AndroidSafAudioMetadata>{};
@@ -760,160 +537,6 @@ final class _AndroidSafResolvedCueFiles {
   bool containsUri(String uri) => referencedAudioUris.contains(uri);
 }
 
-final class _AndroidSafAudioResolver {
-  const _AndroidSafAudioResolver({
-    required this._treePort,
-    required this.rootTreeUri,
-    required this.pageSize,
-  });
-
-  final AndroidSafTreePort _treePort;
-  final String rootTreeUri;
-  final int pageSize;
-
-  Future<String?> resolve({
-    required String cueFileRelativePath,
-    required String cueFileReference,
-  }) async {
-    final String normalizedReference = normalizeAndroidSafRelativePath(
-      cueFileReference,
-    );
-    if (normalizedReference.isEmpty) {
-      return null;
-    }
-    final String cueDirectory = normalizeAndroidSafRelativePath(
-      p.posix.dirname(cueFileRelativePath),
-    );
-    final String relativeCandidate = cueDirectory.isEmpty || cueDirectory == '.'
-        ? normalizedReference
-        : normalizeAndroidSafRelativePath('$cueDirectory/$normalizedReference');
-    if (relativeCandidate != '..' && !relativeCandidate.startsWith('../')) {
-      final String? exact = await _resolveExactRelativePath(relativeCandidate);
-      if (exact != null) {
-        return exact;
-      }
-    }
-    return _findByDisplayNameOrStem(normalizedReference);
-  }
-
-  Future<String?> _resolveExactRelativePath(String relativePath) async {
-    final List<String> segments = relativePath
-        .split('/')
-        .where((String segment) => segment.isNotEmpty && segment != '.')
-        .toList(growable: false);
-    if (segments.isEmpty) {
-      return null;
-    }
-    String directoryUri = rootTreeUri;
-    for (int index = 0; index < segments.length; index += 1) {
-      final bool isLast = index == segments.length - 1;
-      final AndroidSafTreeEntry? child = await _findDirectChild(
-        directoryUri: directoryUri,
-        displayName: segments[index],
-        expectDirectory: !isLast,
-      );
-      if (child == null) {
-        return null;
-      }
-      if (isLast) {
-        return child.isFile && _isSupportedAudioName(child.displayName)
-            ? child.uri
-            : null;
-      }
-      directoryUri = child.uri;
-    }
-    return null;
-  }
-
-  Future<AndroidSafTreeEntry?> _findDirectChild({
-    required String directoryUri,
-    required String displayName,
-    required bool expectDirectory,
-  }) async {
-    int offset = 0;
-    while (true) {
-      final AndroidSafTreePage page = await _treePort.listChildrenPage(
-        uri: directoryUri,
-        offset: offset,
-        limit: pageSize,
-      );
-      for (final AndroidSafTreeEntry child in page.entries) {
-        if (child.displayName.toLowerCase() != displayName.toLowerCase()) {
-          continue;
-        }
-        if (expectDirectory ? child.isDirectory : child.isFile) {
-          return child;
-        }
-      }
-      final int? nextOffset = page.nextOffset;
-      if (nextOffset == null) {
-        return null;
-      }
-      offset = nextOffset;
-    }
-  }
-
-  Future<String?> _findByDisplayNameOrStem(String reference) async {
-    final String targetDisplayName = p.posix.basename(reference).toLowerCase();
-    final String targetStem = p.posix
-        .basenameWithoutExtension(reference)
-        .toLowerCase();
-    final Queue<String> pendingDirectories = Queue<String>.from(<String>[
-      rootTreeUri,
-    ]);
-    final Set<String> visitedDirectories = <String>{};
-    String? bestDisplayMatch;
-    String? bestStemMatch;
-
-    while (pendingDirectories.isNotEmpty) {
-      final String directoryUri = pendingDirectories.removeFirst();
-      if (!visitedDirectories.add(directoryUri)) {
-        continue;
-      }
-      int offset = 0;
-      while (true) {
-        final AndroidSafTreePage page = await _treePort.listChildrenPage(
-          uri: directoryUri,
-          offset: offset,
-          limit: pageSize,
-        );
-        for (final AndroidSafTreeEntry child in page.entries) {
-          if (child.isDirectory) {
-            if (!visitedDirectories.contains(child.uri)) {
-              pendingDirectories.addLast(child.uri);
-            }
-            continue;
-          }
-          if (!child.isFile || !_isSupportedAudioName(child.displayName)) {
-            continue;
-          }
-          final String displayName = child.displayName.toLowerCase();
-          if (displayName == targetDisplayName &&
-              (bestDisplayMatch == null ||
-                  child.uri.compareTo(bestDisplayMatch) < 0)) {
-            bestDisplayMatch = child.uri;
-            continue;
-          }
-          final String stem = p.posix
-              .basenameWithoutExtension(child.displayName)
-              .toLowerCase();
-          if (stem == targetStem &&
-              (bestStemMatch == null ||
-                  child.uri.compareTo(bestStemMatch) < 0)) {
-            bestStemMatch = child.uri;
-          }
-        }
-        final int? nextOffset = page.nextOffset;
-        if (nextOffset == null) {
-          break;
-        }
-        offset = nextOffset;
-      }
-    }
-    return bestDisplayMatch ?? bestStemMatch;
-  }
-}
-
 final class _AndroidSafScanCancelled implements Exception {
   const _AndroidSafScanCancelled();
 }
@@ -922,12 +545,4 @@ void _throwIfCancelled(LocalMatchCancellationToken token) {
   if (token.isCancelled) {
     throw const _AndroidSafScanCancelled();
   }
-}
-
-bool _isSupportedAudioName(String displayName) {
-  final String extension = p.extension(displayName).toLowerCase();
-  final String withoutDot = extension.startsWith('.')
-      ? extension.substring(1)
-      : extension;
-  return audioFileExtensionSet.contains(withoutDot);
 }

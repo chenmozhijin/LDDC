@@ -15,10 +15,31 @@ class AppBootstrap {
   static AppCapability _capability = AppCapabilityResolver.resolveCurrent();
   static bool _corePortsRegistered = false;
   static Future<void>? _initializationBarrier;
+  static bool _defaultSaveRootAuthorizationRequired = false;
 
   static ConfigRepository get configRepository => _configRepository;
   static AppConfig get config => _config;
   static AppCapability get capability => _capability;
+  static bool get defaultSaveRootAuthorizationRequired =>
+      _defaultSaveRootAuthorizationRequired;
+
+  static Future<String?> pickDefaultSaveRootDirectory({
+    String? initialDirectory,
+  }) {
+    return pickMacOSDefaultSaveDirectory(initialDirectory: initialDirectory);
+  }
+
+  static Future<void> cancelPreparedSaveRootAccess() {
+    return cancelPreparedMacOSDefaultSaveDirectory();
+  }
+
+  static Future<bool> activateSaveRootAccess(String path) async {
+    final bool granted = await activateMacOSDefaultSaveDirectory(path);
+    if (granted) {
+      _defaultSaveRootAuthorizationRequired = false;
+    }
+    return granted;
+  }
 
   /// 注册 core 层需要的默认端口实现。
   ///
@@ -80,6 +101,14 @@ class AppBootstrap {
     }
     _config = await _configRepository.load();
     AppLogRuntime.updateLevel(_config.app.logLevel);
+    try {
+      _defaultSaveRootAuthorizationRequired =
+          !await restoreMacOSDefaultSaveDirectory(
+            _config.storage.defaultSavePath,
+          );
+    } on Object {
+      _defaultSaveRootAuthorizationRequired = true;
+    }
     if (capabilityOverride != null) {
       _capability = capabilityOverride;
       return;
@@ -100,6 +129,7 @@ class AppBootstrap {
     _initializationBarrier = null;
     _configRepository = _defaultConfigRepository;
     _config = ConfigDefaults.current;
+    _defaultSaveRootAuthorizationRequired = false;
     _capability = AppCapabilityResolver.resolveCurrent(
       webFileSystemAccess: false,
       webTaglibWasmReady: false,

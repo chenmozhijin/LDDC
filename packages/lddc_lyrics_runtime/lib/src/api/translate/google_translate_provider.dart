@@ -55,8 +55,8 @@ class GoogleTranslateProvider extends BaseTranslateProvider {
     final String targetLang = _langMap[options.targetLang]!;
     final List<Object?> cacheKey = <Object?>[
       'translate',
-      // 对齐Python版 `google.py`：cache_key 第二位沿用 "bing" 标识。
-      'bing',
+      // 同一客户端共享缓存，但引擎必须隔离，避免切源后复用另一引擎的译文。
+      'google',
       'auto',
       targetLang,
       texts,

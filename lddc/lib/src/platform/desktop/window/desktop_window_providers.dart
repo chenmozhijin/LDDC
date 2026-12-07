@@ -38,8 +38,7 @@ class DesktopWindowAppDependencies {
   final DesktopLinkedLyricsLoader loadLinkedLyrics;
   final DesktopAutoFetchRunner runAutoFetch;
   final DesktopAutoSaveDirectoryResolver resolveAutoSaveDirectory;
-  final LyricsSavePersistencePort Function(String folder)
-  fileSavePersistenceFactory;
+  final LyricsSavePersistencePort Function() fileSavePersistenceFactory;
   final Future<void> Function() openAssociationManager;
 }
 

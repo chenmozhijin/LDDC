@@ -20,15 +20,19 @@ final class PlatformFixtureStore {
     static final String DOCUMENT_AUTHORITY = "com.cmzj.lddc.test.platform.documents";
     static final String ROOT_ID = "lddc_platform_fixtures";
     static final String ROOT_DOCUMENT_ID = "root";
+    static final int LARGE_DIRECTORY_ROWS = 20_000;
+    private static final String LARGE_DIRECTORY_MARKER = ".large-directory";
+    private static final String SLOW_DOCUMENT_IO_MARKER = ".slow-document-io";
+    private static final String CHILD_QUERY_COUNTER = ".child-query-count";
 
     private static final String FILE_DOCUMENT_PREFIX = "fixture:";
     private static final String DIRECTORY_DOCUMENT_PREFIX = "directory:";
     private static final String FIXTURE_DIRECTORY = "platform_documents";
-    private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9._-]+");
+    private static final Pattern SAFE_SEGMENT = Pattern.compile("[A-Za-z0-9._ -]+");
 
     private PlatformFixtureStore() {}
 
-    static Uri seedAudio(
+    static Uri seedFile(
             Context context,
             String runId,
             String displayName,
@@ -53,11 +57,116 @@ final class PlatformFixtureStore {
         return documentUri;
     }
 
+    static Uri seedFileAtRelativePath(
+            Context context,
+            String runId,
+            String relativePath,
+            byte[] bytes) throws IOException {
+        if (bytes.length == 0 || bytes.length > 64 * 1024) {
+            throw new IllegalArgumentException("fixture 大小必须在 1 到 64 KiB 之间");
+        }
+        String[] segments = safeRelativeSegments(relativePath);
+        File runDirectory = new File(root(context), safeSegment(runId));
+        if (!runDirectory.mkdirs() && !runDirectory.isDirectory()) {
+            throw new IOException("无法创建 Android platform fixture 目录");
+        }
+        File parent = runDirectory;
+        for (int index = 0; index < segments.length - 1; index++) {
+            parent = new File(parent, segments[index]);
+            if (!parent.mkdir() && !parent.isDirectory()) {
+                throw new IOException("无法创建嵌套 fixture 目录");
+            }
+        }
+        File fixture = new File(parent, segments[segments.length - 1]).getCanonicalFile();
+        ensureInsideRoot(root(context).getCanonicalFile(), fixture);
+        Files.write(fixture.toPath(), bytes);
+        Uri documentUri = DocumentsContract.buildDocumentUri(
+                DOCUMENT_AUTHORITY, documentIdFor(relativePath(context, fixture)));
+        context.getContentResolver().notifyChange(documentUri, null, false);
+        return documentUri;
+    }
+
+    static String relativePathFromRun(Context context, String runId, File fixture) throws IOException {
+        File root = runDirectory(context, runId).getCanonicalFile();
+        File child = fixture.getCanonicalFile();
+        ensureInsideDirectory(root, child);
+        return root.toPath().relativize(child.toPath())
+                .toString().replace(File.separatorChar, '/');
+    }
+
+    static File findFixtureByRunRelativePath(Context context, String runId, String relativePath)
+            throws IOException {
+        String[] segments = safeRelativeSegments(relativePath);
+        File runRoot = runDirectory(context, runId).getCanonicalFile();
+        File fixture = runRoot;
+        for (String segment : segments) fixture = new File(fixture, segment);
+        fixture = fixture.getCanonicalFile();
+        ensureInsideDirectory(runRoot, fixture);
+        return fixture.isFile() ? fixture : null;
+    }
+
     static Uri missingFixtureUri(String runId) {
         String relativePath = safeSegment(runId) + "/missing-fixture.mp3";
         return DocumentsContract.buildDocumentUri(
                 DOCUMENT_AUTHORITY,
                 documentIdFor(relativePath));
+    }
+
+    static File runDirectory(Context context, String runId) throws FileNotFoundException {
+        return requireDirectory(
+                context, documentIdFor(DIRECTORY_DOCUMENT_PREFIX, safeSegment(runId)));
+    }
+
+    static Uri runTreeUri(String runId) {
+        return DocumentsContract.buildTreeDocumentUri(
+                DOCUMENT_AUTHORITY, documentIdFor(DIRECTORY_DOCUMENT_PREFIX, safeSegment(runId)));
+    }
+
+    static void writeScanState(File directory, String state) throws IOException {
+        Files.write(new File(directory, LARGE_DIRECTORY_MARKER).toPath(),
+                state.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String scanState(File directory) throws IOException {
+        return readMarker(directory, LARGE_DIRECTORY_MARKER);
+    }
+
+    static void writeSlowDocumentIoState(File directory, String state) throws IOException {
+        Files.write(new File(directory, SLOW_DOCUMENT_IO_MARKER).toPath(),
+                state.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String slowDocumentIoState(File directory) throws IOException {
+        return readMarker(directory, SLOW_DOCUMENT_IO_MARKER);
+    }
+
+    private static String readMarker(File directory, String name) throws IOException {
+        File marker = new File(directory, name);
+        return marker.isFile()
+                ? new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8) : "";
+    }
+
+    static int recordChildQuery(File directory) throws IOException {
+        File counter = new File(directory, CHILD_QUERY_COUNTER);
+        int count = counter.isFile()
+                ? Integer.parseInt(new String(Files.readAllBytes(counter.toPath()), StandardCharsets.UTF_8))
+                : 0;
+        int next = count + 1;
+        Files.write(counter.toPath(), Integer.toString(next).getBytes(StandardCharsets.UTF_8));
+        return next;
+    }
+
+    static int childQueryCount(Context context, String runId, String relativePath) throws IOException {
+        File directory = runDirectory(context, runId);
+        if (relativePath != null) {
+            for (String segment : safeRelativeSegments(relativePath)) {
+                directory = new File(directory, segment);
+            }
+        }
+        File counter = new File(directory.getCanonicalFile(), CHILD_QUERY_COUNTER);
+        return counter.isFile()
+                ? Integer.parseInt(new String(Files.readAllBytes(counter.toPath()), StandardCharsets.UTF_8))
+                : 0;
     }
 
     static void cleanupRun(Context context, String runId) throws IOException {
@@ -110,7 +219,9 @@ final class PlatformFixtureStore {
         File[] children = required.listFiles();
         if (children != null) {
             for (File child : children) {
-                if (child.isFile()) files.add(child);
+                if (!isControlFile(child)) {
+                    files.add(child);
+                }
             }
         }
         files.sort(Comparator.comparingLong(File::lastModified).reversed());
@@ -164,18 +275,39 @@ final class PlatformFixtureStore {
         return fixture;
     }
 
+    static File createDirectory(
+            Context context,
+            String parentDocumentId,
+            String displayName) throws IOException {
+        File parent = requireDirectory(context, parentDocumentId);
+        File directory = new File(parent, safeSegment(displayName)).getCanonicalFile();
+        ensureInsideRoot(root(context).getCanonicalFile(), directory);
+        if (!directory.mkdir()) throw new IOException("fixture 目录已存在或无法创建");
+        return directory;
+    }
+
     private static File root(Context context) {
         return new File(context.getFilesDir(), FIXTURE_DIRECTORY);
     }
 
     private static String safeSegment(String value) {
-        if (value == null || !SAFE_SEGMENT.matcher(value).matches()) {
+        if (value == null || !SAFE_SEGMENT.matcher(value).matches() ||
+                value.trim().isEmpty() || ".".equals(value) || "..".equals(value)) {
             throw new IllegalArgumentException("fixture 路径片段非法");
         }
         return value;
     }
 
-    private static String relativePath(Context context, File file) throws IOException {
+    private static String[] safeRelativeSegments(String relativePath) {
+        if (relativePath == null || relativePath.isEmpty()) {
+            throw new IllegalArgumentException("fixture 相对路径为空");
+        }
+        String[] segments = relativePath.split("/", -1);
+        for (String segment : segments) safeSegment(segment);
+        return segments;
+    }
+
+    static String relativePath(Context context, File file) throws IOException {
         File root = root(context).getCanonicalFile();
         File canonical = file.getCanonicalFile();
         ensureInsideRoot(root, canonical);
@@ -220,16 +352,28 @@ final class PlatformFixtureStore {
         }
     }
 
+    private static void ensureInsideDirectory(File root, File child) throws IOException {
+        if (!child.getPath().startsWith(root.getPath() + File.separator)) {
+            throw new IOException("fixture 路径越出测试目录");
+        }
+    }
+
     private static void collectFiles(File directory, List<File> output) {
         File[] children = directory.listFiles();
         if (children == null) return;
         for (File child : children) {
             if (child.isDirectory()) {
                 collectFiles(child, output);
-            } else if (child.isFile()) {
+            } else if (child.isFile() && !isControlFile(child)) {
                 output.add(child);
             }
         }
+    }
+
+    private static boolean isControlFile(File file) {
+        String name = file.getName();
+        return LARGE_DIRECTORY_MARKER.equals(name) || SLOW_DOCUMENT_IO_MARKER.equals(name)
+                || CHILD_QUERY_COUNTER.equals(name);
     }
 
     private static void deleteRecursively(File file) throws IOException {

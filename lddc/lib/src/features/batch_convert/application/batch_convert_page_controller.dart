@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -30,6 +31,11 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
   final OperationEpoch _taskEpoch = OperationEpoch();
   BatchConvertCancellationToken? _cancellationToken;
   String? _runningItemId;
+  // 只记录当前队列/保存根引用的失效授权；删队列或重新选择后立即移除。
+  final Set<String> _revokedTrees = {};
+
+  AndroidSafTreeOperations get _treeOperations =>
+      ref.read(batchConvertDependenciesProvider).androidSafTreeOperations;
   final TaskQueueRuntime<BatchConvertQueueItem> _queueRuntime =
       TaskQueueRuntime<BatchConvertQueueItem>(
         idOf: (BatchConvertQueueItem item) => item.id,
@@ -77,7 +83,9 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
 
   @override
   BatchConvertPageState build() {
+    final revoked = _treeOperations.revoked.listen(_onTreeRevoked);
     ref.onDispose(() {
+      unawaited(revoked.cancel());
       // 销毁时先推进 generation，让已经 await 出去的扫描/转换回调全部失效；
       // 再取消 token 和释放队列 runtime，避免迟到回调写 disposed notifier。
       _taskEpoch.invalidate();
@@ -136,7 +144,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         count: paths.length,
       );
     } on Exception catch (error) {
-      _setPageError('导入文件失败：$error');
+      _setPageError(BatchConvertNoticeCode.importFilesFailed, error.toString());
     }
   }
 
@@ -168,7 +176,10 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         detail: error.message ?? error.toString(),
       );
     } on Exception catch (error) {
-      _setPageError('选择文件夹失败：$error');
+      _setPageError(
+        BatchConvertNoticeCode.selectDirectoryFailed,
+        error.toString(),
+      );
     }
   }
 
@@ -262,6 +273,9 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     if (picked == null || picked.treeUri.trim().isEmpty) {
       return;
     }
+    _revokedTrees.remove(
+      AndroidSafTreeOperations.treeKey(picked.treeUri.trim()),
+    );
     _rebuildQueue(
       saveRoot: BatchConvertSaveRoot.saf(
         treeUri: picked.treeUri.trim(),
@@ -291,11 +305,14 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
   }
 
   void toggleRecursive(bool value) {
+    if (state.isBusy || state.recursive == value) {
+      return;
+    }
     state = state.copyWith(recursive: value);
   }
 
   void updateTargetFormat(LyricsFormat targetFormat) {
-    if (state.targetFormat == targetFormat) {
+    if (state.isBusy || state.targetFormat == targetFormat) {
       return;
     }
     _rebuildQueue(targetFormat: targetFormat);
@@ -312,6 +329,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       nextItems,
       taskPhase: state.taskPhase,
       clearErrorMessage: true,
+      clearPageError: true,
       clearRunSummary: true,
       progressCurrent: 0,
       progressTotal: 0,
@@ -329,6 +347,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       const <BatchConvertQueueItem>[],
       taskPhase: BatchConvertTaskPhase.idle,
       clearErrorMessage: true,
+      clearPageError: true,
       clearRunSummary: true,
       progressCurrent: 0,
       progressTotal: 0,
@@ -347,6 +366,13 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       );
       return;
     }
+    if (state.hasRevokedPermission) {
+      _emitNotice(
+        BatchConvertNoticeCode.safPermissionRevoked,
+        PageNoticeSeverity.warning,
+      );
+      return;
+    }
     if (_queueItems.isEmpty) {
       _emitNotice(
         BatchConvertNoticeCode.emptyQueue,
@@ -354,22 +380,14 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       );
       return;
     }
-    final BatchConvertOverwriteSummary overwriteSummary =
-        await _inspectOverwriteSummary(_queueItems);
-    if (overwriteSummary.hasRisk) {
-      final bool confirmed = await _confirmOverwrite(overwriteSummary);
-      if (!confirmed) {
-        _emitNotice(
-          BatchConvertNoticeCode.overwriteCancelled,
-          PageNoticeSeverity.info,
-        );
-        return;
-      }
-    }
-
     final int generation = _taskEpoch.next();
     final BatchConvertCancellationToken token = BatchConvertCancellationToken();
+    AndroidSafTreeOperation? operation;
     _cancellationToken = token;
+    // 首次 await 前冻结执行输入并取得所有权，覆盖确认与真正写入使用同一份快照。
+    final runItems = List<BatchConvertQueueItem>.unmodifiable(_queueItems);
+    final targetFormat = state.targetFormat;
+    final convertOptions = _config.toLyricsConvertOptions();
     _resetQueueForRun();
     state = state.copyWith(
       taskPhase: BatchConvertTaskPhase.running,
@@ -379,14 +397,36 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         code: BatchConvertProgressMessageCode.preparingConversion,
       ),
       clearErrorMessage: true,
+      clearPageError: true,
       clearRunSummary: true,
       clearNotice: true,
     );
 
     try {
+      final roots = _treeUris(runItems).toSet();
+      if (roots.isNotEmpty) {
+        operation = _treeOperations.register(
+          treeUris: roots,
+          cancel: token.cancel,
+        );
+      }
+      final BatchConvertOverwriteSummary overwriteSummary =
+          await _inspectOverwriteSummary(runItems, token);
+      if (!_isCurrentTask(generation) || token.isCancelled) return;
+      if (overwriteSummary.hasRisk) {
+        final bool confirmed = await _confirmOverwrite(overwriteSummary);
+        if (!_isCurrentTask(generation) || token.isCancelled) return;
+        if (!confirmed) {
+          _emitNotice(
+            BatchConvertNoticeCode.overwriteCancelled,
+            PageNoticeSeverity.info,
+          );
+          return;
+        }
+      }
       final BatchConvertResult result = await _useCase.run(
         items: <BatchConvertItem>[
-          for (final BatchConvertQueueItem item in _queueItems)
+          for (final BatchConvertQueueItem item in runItems)
             BatchConvertItem(
               source: item.source,
               target: item.target,
@@ -395,8 +435,8 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
               targetDisplayPath: item.targetDisplayPath,
             ),
         ],
-        targetFormat: state.targetFormat,
-        convertOptions: _config.toLyricsConvertOptions(),
+        targetFormat: targetFormat,
+        convertOptions: convertOptions,
         allowOverwrite: overwriteSummary.hasRisk,
         cancellationToken: token,
         onProgress: (BatchConvertProgress progress) {
@@ -463,7 +503,10 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
           code: BatchConvertProgressMessageCode.conversionFailed,
           detail: error.toString(),
         ),
-        errorMessage: '批量转换失败：$error',
+        // 状态只保存异常详情；页面摘要由语义码按当前语言生成，切换语言后仍可更新。
+        errorMessage: error.toString(),
+        pageErrorCode: BatchConvertNoticeCode.conversionFailed,
+        pageErrorDetail: error.toString(),
       );
       _emitNotice(
         BatchConvertNoticeCode.conversionFailed,
@@ -473,7 +516,20 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     } finally {
       if (_isCurrentTask(generation)) {
         _cancellationToken = null;
+        // 预检或确认期间可能直接退出，尚未收到 use case 的完成结果。
+        // 同时结束忙碌状态和准备/取消文案；已提交的执行结果不由这里覆盖。
+        if (state.isRunning) {
+          state = state.copyWith(
+            taskPhase: BatchConvertTaskPhase.idle,
+            progressMessage: token.isCancelled
+                ? const BatchConvertProgressMessage(
+                    code: BatchConvertProgressMessageCode.conversionCancelled,
+                  )
+                : const BatchConvertProgressMessage.empty(),
+          );
+        }
       }
+      operation?.finish();
     }
   }
 
@@ -509,7 +565,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     if (item == null) {
       return;
     }
-    final BatchConvertTarget target = item.target;
+    final FileSaveTarget target = item.target;
     if (target is! LocalFileTarget) {
       _emitSafOperationUnsupported('SAF 保存位置暂时无法在文件管理器中打开');
       return;
@@ -536,7 +592,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     if (item == null) {
       return;
     }
-    final BatchConvertTarget target = item.target;
+    final FileSaveTarget target = item.target;
     if (target is! LocalFileTarget) {
       // SAF 目标只有 `content://` 文档 URI：既不能交给 dart:io 判存在，
       // 也不能交给路径打开器，这里保持"当前平台不支持"的提示路径。
@@ -574,7 +630,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     if (item == null) {
       return;
     }
-    final BatchConvertTarget target = item.target;
+    final FileSaveTarget target = item.target;
     if (target is! LocalFileTarget) {
       _emitSafOperationUnsupported('SAF 文档暂时无法在打开歌词页载入');
       return;
@@ -611,6 +667,8 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     }
     final String treeUri = picked.treeUri.trim();
     final String treeLabel = picked.treeLabel.trim();
+    _revokedTrees.remove(AndroidSafTreeOperations.treeKey(treeUri));
+    state = state.copyWith(hasRevokedPermission: _revokedTrees.isNotEmpty);
     if (state.saveRoot?.treeUri?.trim() != treeUri) {
       // 让"镜像源目录层级"有落点：SAF 源的写目标必须落在同一棵授权树内，
       // 否则 planBatchConvertTarget 会直接抛 ArgumentError。
@@ -631,6 +689,8 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
   /// 安卓端 SAF 歌词扫描：分片追加队列，进度复用目录扫描的文案。
   Future<void> _scanSafTree(AndroidSafTreeToken tree) async {
     final int generation = _taskEpoch.next();
+    AndroidSafTreeOperation? operation;
+    var cancelled = false;
     state = state.copyWith(
       taskPhase: BatchConvertTaskPhase.scanning,
       progressCurrent: 0,
@@ -639,26 +699,34 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         code: BatchConvertProgressMessageCode.scanningFolders,
       ),
       clearErrorMessage: true,
+      clearPageError: true,
       clearRunSummary: true,
       clearNotice: true,
     );
     try {
+      operation = _treeOperations.register(
+        treeUris: [tree.uri],
+        cancel: () {
+          cancelled = true;
+        },
+      );
       final AndroidSafLyricsScanResult result = await _androidLyricsScanUseCase
           .run(
             rootTree: tree,
             recursive: state.recursive,
             onChunk: (List<SafDocumentSource> sources) {
-              if (!_isCurrentTask(generation)) {
+              if (!_isCurrentTask(generation) || cancelled) {
                 return;
               }
               _appendSources(sources, silent: true);
             },
             onProgress: (AndroidSafLyricsScanProgress progress) {
+              if (cancelled) return;
               _applySafScanProgress(generation, progress);
             },
             // 复用本地扫描的中断语义：generation 失效（页面销毁或新建扫描）
             // 等同于取消，迟到结果不再写回状态。
-            shouldCancel: () => !_isCurrentTask(generation),
+            shouldCancel: () => cancelled || !_isCurrentTask(generation),
           );
       if (!_isCurrentTask(generation)) {
         return;
@@ -678,13 +746,47 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       if (!_isCurrentTask(generation)) {
         return;
       }
-      _setPageError('导入 SAF 目录失败：${error.message}');
+      _setPageError(
+        BatchConvertNoticeCode.importSafDirectoryFailed,
+        error.message ?? error.toString(),
+      );
     } on Exception catch (error) {
       if (!_isCurrentTask(generation)) {
         return;
       }
-      _setPageError('扫描文件夹失败：$error');
+      _setPageError(
+        BatchConvertNoticeCode.scanDirectoryFailed,
+        error.toString(),
+      );
+    } finally {
+      operation?.finish();
     }
+  }
+
+  Iterable<String> _treeUris(Iterable<BatchConvertQueueItem> items) sync* {
+    for (final item in items) {
+      if (item.source case SafDocumentSource(:final treeUri)) yield treeUri;
+      if (item.target case SafDocumentTarget(:final target)) {
+        yield target.treeUri;
+      }
+    }
+  }
+
+  void _onTreeRevoked(String uri) {
+    final key = AndroidSafTreeOperations.treeKey(uri);
+    final referenced = {
+      ..._treeUris(_queueItems).map(AndroidSafTreeOperations.treeKey),
+      if (state.saveRoot?.treeUri case final String root)
+        AndroidSafTreeOperations.treeKey(root),
+    };
+    if (!referenced.contains(key)) return;
+    _revokedTrees.add(key);
+    // 保留已完成的日志/目标供用户查看，但不能再执行这些失效目标。
+    state = state.copyWith(hasRevokedPermission: true);
+    _emitNotice(
+      BatchConvertNoticeCode.safPermissionRevoked,
+      PageNoticeSeverity.warning,
+    );
   }
 
   void _applySafScanProgress(
@@ -719,6 +821,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         code: BatchConvertProgressMessageCode.scanningFolders,
       ),
       clearErrorMessage: true,
+      clearPageError: true,
       clearRunSummary: true,
       clearNotice: true,
     );
@@ -758,7 +861,10 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       if (!_isCurrentTask(generation)) {
         return;
       }
-      _setPageError('扫描文件夹失败：$error');
+      _setPageError(
+        BatchConvertNoticeCode.scanDirectoryFailed,
+        error.toString(),
+      );
     }
   }
 
@@ -790,7 +896,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
                   )),
     );
     if (result.errors.isNotEmpty && _queueItems.isEmpty) {
-      _setPageError('扫描失败：${result.errors.first}');
+      _setPageError(BatchConvertNoticeCode.scanFailed, result.errors.first);
       return;
     }
     if (result.foundCount == 0) {
@@ -847,6 +953,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
           ? BatchConvertTaskPhase.scanning
           : BatchConvertTaskPhase.completed,
       clearErrorMessage: true,
+      clearPageError: true,
       clearRunSummary: true,
     );
   }
@@ -868,12 +975,15 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       clearSaveRoot: clearSaveRoot,
       clearRunSummary: true,
       clearErrorMessage: true,
+      clearPageError: true,
     );
   }
 
   void _resetQueueForRun() {
     _runningItemId = null;
-    _setQueueItems(
+    // 开始执行只清理上次运行的行状态；重规划会生成另一批 target 实例，
+    // 让预检确认的目标与 use case 实际收到的目标脱节。
+    _queueRuntime.replaceAll(
       _queueItems
           .map(
             (BatchConvertQueueItem item) => item.copyWith(
@@ -882,8 +992,8 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
             ),
           )
           .toList(growable: false),
-      taskPhase: state.taskPhase,
     );
+    _syncQueueSnapshotToState();
   }
 
   void _applyProgress(BatchConvertProgress progress) {
@@ -892,6 +1002,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         status.index >= 0 &&
         status.index < _queueItems.length) {
       final BatchConvertQueueItem item = _queueItems[status.index];
+      final Object? error = status.error;
       _queueRuntime.patchItem(
         item.id,
         (BatchConvertQueueItem current) => current.copyWith(
@@ -902,8 +1013,10 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
               ? const BatchConvertProgressMessage(
                   code: BatchConvertProgressMessageCode.itemSuccess,
                 )
-              : const BatchConvertProgressMessage(
+              : BatchConvertProgressMessage(
                   code: BatchConvertProgressMessageCode.itemFailure,
+                  // 平台已经提供给用户看的失败原因，随该条状态一并显示。
+                  detail: error is PlatformException ? error.message : null,
                 ),
         ),
       );
@@ -965,6 +1078,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     BatchConvertProgressMessage? progressMessage,
     String? errorMessage,
     bool clearErrorMessage = false,
+    bool clearPageError = false,
     BatchConvertRunSummary? runSummary,
     bool clearRunSummary = false,
     BatchConvertNotice? notice,
@@ -986,6 +1100,11 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         ),
     ];
     _queueRuntime.replaceAll(plannedItems);
+    _revokedTrees.retainAll({
+      ..._treeUris(plannedItems).map(AndroidSafTreeOperations.treeKey),
+      if (effectiveSaveRoot?.treeUri case final String root)
+        AndroidSafTreeOperations.treeKey(root),
+    });
     final String? selectedItemId = state.selectedItemId;
     final bool keepSelectedItem =
         selectedItemId != null &&
@@ -994,6 +1113,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
         );
     state = state.copyWith(
       queueItems: plannedItems,
+      hasRevokedPermission: _revokedTrees.isNotEmpty,
       targetFormat: targetFormat,
       saveRoot: saveRoot,
       clearSaveRoot: clearSaveRoot,
@@ -1004,6 +1124,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
       progressMessage: progressMessage,
       errorMessage: errorMessage,
       clearErrorMessage: clearErrorMessage,
+      clearPageError: clearPageError || clearErrorMessage,
       runSummary: runSummary,
       clearRunSummary: clearRunSummary,
       clearSelectedItemId: !keepSelectedItem,
@@ -1018,6 +1139,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
 
   Future<BatchConvertOverwriteSummary> _inspectOverwriteSummary(
     List<BatchConvertQueueItem> items,
+    BatchConvertCancellationToken token,
   ) async {
     final Map<String, int> targetCounts = <String, int>{};
     for (final BatchConvertQueueItem item in items) {
@@ -1034,6 +1156,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
 
     for (final BatchConvertQueueItem item in items) {
       final String targetKey = _targetKey(item.target);
+      if (token.isCancelled) break;
       bool affected = false;
       if (_isSameFileAsSource(item)) {
         sourceOverwriteCount += 1;
@@ -1071,7 +1194,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
   /// IO 兜底，这里只负责让覆盖确认对话框提前出现。
   bool _isSameFileAsSource(BatchConvertQueueItem item) {
     final BatchConvertSource source = item.source;
-    final BatchConvertTarget target = item.target;
+    final FileSaveTarget target = item.target;
     if (source is! LocalFileSource || target is! LocalFileTarget) {
       return false;
     }
@@ -1082,7 +1205,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
   ///
   /// 不能对可读落点直接做 `p.absolute`：SAF 落点不是文件系统路径，会被 path 包
   /// 按本地路径规则改写，两个不同的 SAF 目标可能被折叠成同一个键而误报成重复。
-  String _targetKey(BatchConvertTarget value) => switch (value) {
+  String _targetKey(FileSaveTarget value) => switch (value) {
     LocalFileTarget(:final String path) => _pathKey(path),
     SafDocumentTarget(
       :final AndroidSafSaveTarget target,
@@ -1112,7 +1235,7 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     required LyricsFormat targetFormat,
     required BatchConvertSaveRoot? saveRoot,
   }) {
-    final BatchConvertTargetPlan plan = _planTarget(
+    final FileSaveTarget target = _planTarget(
       source: source,
       targetFormat: targetFormat,
       saveRoot: saveRoot,
@@ -1120,8 +1243,8 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     return BatchConvertQueueItem(
       id: itemIdOf(source),
       source: source,
-      target: plan.target,
-      targetDisplayPath: plan.displayPath,
+      target: target,
+      targetDisplayPath: target.displayPath,
       fileName: source.displayName,
       status: BatchConvertQueueItemStatus.waiting,
     );
@@ -1133,22 +1256,19 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
     required LyricsFormat targetFormat,
     required BatchConvertSaveRoot? saveRoot,
   }) {
-    final BatchConvertTargetPlan plan = _planTarget(
+    final FileSaveTarget target = _planTarget(
       source: item.source,
       targetFormat: targetFormat,
       saveRoot: saveRoot,
     );
-    return item.copyWith(
-      target: plan.target,
-      targetDisplayPath: plan.displayPath,
-    );
+    return item.copyWith(target: target, targetDisplayPath: target.displayPath);
   }
 
   /// 规划单条条目的写目标。
   ///
   /// 组合不合法（SAF 源没有保存树、源不在保存树内）时运行时规划器会直接抛
   /// ArgumentError：这属于"会写错位置"，不能静默退化成本地路径。
-  BatchConvertTargetPlan _planTarget({
+  FileSaveTarget _planTarget({
     required BatchConvertSource source,
     required LyricsFormat targetFormat,
     required BatchConvertSaveRoot? saveRoot,
@@ -1191,17 +1311,15 @@ class BatchConvertPageController extends Notifier<BatchConvertPageState> {
 
   bool _isCurrentTask(int generation) => _taskEpoch.isCurrent(generation);
 
-  void _setPageError(String message) {
+  void _setPageError(BatchConvertNoticeCode code, String detail) {
     state = state.copyWith(
       taskPhase: BatchConvertTaskPhase.completed,
-      errorMessage: message,
+      errorMessage: detail,
+      pageErrorCode: code,
+      pageErrorDetail: detail,
       progressMessage: const BatchConvertProgressMessage.empty(),
     );
-    _emitNotice(
-      BatchConvertNoticeCode.pageError,
-      PageNoticeSeverity.error,
-      detail: message,
-    );
+    _emitNotice(code, PageNoticeSeverity.error, detail: detail);
   }
 
   void _emitNotice(

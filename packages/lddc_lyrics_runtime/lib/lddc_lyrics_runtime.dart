@@ -17,6 +17,7 @@ export 'src/cache/cache_ttl.dart';
 export 'src/cache/cache_types.dart';
 export 'src/error/app_error_mapper.dart';
 export 'src/files/background_file_io.dart';
+export 'src/files/file_lyrics_save_persistence.dart';
 export 'src/files/file_ports.dart';
 export 'src/logging/runtime_logger.dart';
 export 'src/lyrics_source/local_lyrics_input_normalizer.dart';

@@ -46,6 +46,7 @@ void main() {
               lyricsApi: api,
               persistencePort: port,
             ).execute(
+              saveFolder: port.prefix,
               songs: songs,
               langs: const <String>['orig'],
               lyricsFormat: LyricsFormat.lineByLineLrc,
@@ -101,6 +102,7 @@ void main() {
               lyricsApi: api,
               persistencePort: port,
             ).execute(
+              saveFolder: port.prefix,
               songs: songs,
               langs: const <String>['orig'],
               lyricsFormat: LyricsFormat.lineByLineLrc,
@@ -154,6 +156,7 @@ void main() {
             lyricsApi: api,
             persistencePort: port,
           ).execute(
+            saveFolder: port.prefix,
             songs: songs,
             langs: const <String>['orig'],
             lyricsFormat: LyricsFormat.lineByLineLrc,
@@ -236,12 +239,18 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('批量保存 executor 测试场景不支持读取歌单');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('批量保存 executor 测试场景不支持候选歌词列表');
   }
 
@@ -249,12 +258,18 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     throw UnsupportedError('批量保存 executor 测试场景不支持歌词解析');
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     final SongInfo song = switch (info) {
       SongInfo value => value,
       LyricInfo value => value.songInfo,
@@ -292,11 +307,17 @@ class _FakeLyricsSavePersistence extends LyricsSavePersistencePort {
   final List<String> savedPaths = <String>[];
 
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    final String songId = request.songInfo.id ?? '';
+    final String songId = const {
+      'OkSong.lrc': 'ok',
+      'SaveFailSong.lrc': 'save-fail',
+      'A.lrc': '1',
+      'B.lrc': '2',
+      'C.lrc': '3',
+    }[target.fileName]!;
     onSaveStarted?.call(songId);
     final Completer<void>? barrier = saveBarrier;
     if (barrier != null) {
@@ -306,9 +327,8 @@ class _FakeLyricsSavePersistence extends LyricsSavePersistencePort {
       throw const FileSystemException('保存失败');
     }
     savedSongIds.add(songId);
-    final String path =
-        '$prefix/${request.songInfo.title}${request.lyricsFormat.ext}';
+    final String path = '$prefix/${target.fileName}';
     savedPaths.add(path);
-    return path;
+    return LyricsSaveOutcome(path: path, displayPath: path);
   }
 }

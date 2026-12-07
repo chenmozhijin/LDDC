@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -475,9 +474,6 @@ class _FakeTrayPort implements DesktopTrayPort {
       showContextMenuCompleter = null;
     }
   }
-
-  @override
-  Future<Rect?> getBounds() async => null;
 
   @override
   Future<void> updateMenu(List<DesktopTrayMenuEntry> entries) async {

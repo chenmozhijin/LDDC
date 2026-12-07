@@ -82,7 +82,7 @@ class BingRequestExecutorImpl {
         '(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0',
     'Connection': 'keep-alive',
     'Accept': '*/*',
-    'Accept-Encoding': 'gzip, deflate, br, zstd',
+    'Accept-Encoding': 'gzip',
     'Content-Type': 'application/json',
     'sec-ch-ua-platform': '"Windows"',
     'sec-ch-ua':

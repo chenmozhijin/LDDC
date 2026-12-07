@@ -95,6 +95,8 @@ class SearchWorkflowController extends ChangeNotifier {
 
   SearchBatchSaveCancellationToken? _batchCancellationToken;
   RequestCancellationToken? _searchCancellationToken;
+  RequestCancellationToken? _autoFetchCancellationToken;
+  int _keywordEditRevision = 0;
   Timer? _externalSearchDebounce;
   _QueuedSearch? _pendingSearch;
   Future<void>? _searchRunner;
@@ -171,6 +173,7 @@ class SearchWorkflowController extends ChangeNotifier {
       return;
     }
     _disposed = true;
+    _cancelAutoFetch();
     // generation 用来让仍在 await 后返回的旧任务失效，避免释放后继续发布状态。
     _epochs.invalidateAll();
     _externalSearchDebounce?.cancel();
@@ -206,7 +209,13 @@ class SearchWorkflowController extends ChangeNotifier {
 
   /// 更新关键词。
   void setKeyword(String keyword) {
-    _startTableGeneration();
+    if (keyword == state.keyword) return;
+    _keywordEditRevision++;
+    // 输入框里的草稿和自动获取发起时选中的歌曲无关。
+    // 普通搜索仍按已有规则忽略旧词结果，自动获取继续等到完成或被新操作替换。
+    if (_autoFetchCancellationToken == null) {
+      _startTableGeneration();
+    }
     state = state.copyWith(keyword: keyword, clearStatusMessage: true);
   }
 
@@ -328,6 +337,9 @@ class SearchWorkflowController extends ChangeNotifier {
     final List<String> nextLangs = selectedLangs == null
         ? state.selectedLangs
         : List<String>.unmodifiable(selectedLangs);
+    if (keyword != null && keyword != state.keyword) {
+      _keywordEditRevision++;
+    }
     state = state.copyWith(
       keyword: keyword ?? state.keyword,
       selectedLangs: nextLangs,
@@ -376,6 +388,7 @@ class SearchWorkflowController extends ChangeNotifier {
     SongInfo songInfo, {
     List<Source>? preferredSources,
   }) async {
+    if (_disposed) return;
     final String displayName = songInfo.artistTitle(replaceMissing: true);
     final List<Source> sources = _resolveAutoFetchSources(preferredSources);
     final Source pageSource = _resolveAutoFetchPageSource(sources);
@@ -387,6 +400,9 @@ class SearchWorkflowController extends ChangeNotifier {
     }
     final int tableGeneration = _startTableGeneration();
     final int previewGeneration = _startPreviewGeneration();
+    final int keywordRevision = _keywordEditRevision;
+    final token = RequestCancellationToken();
+    _autoFetchCancellationToken = token;
     state = state.copyWith(
       keyword: displayName,
       hasSubmittedSearch: true,
@@ -415,21 +431,25 @@ class SearchWorkflowController extends ChangeNotifier {
           info: songInfo,
           sources: sources,
           includeSearchResults: true,
+          cancellationToken: token,
         ),
       );
-      if (!_isCurrentTableGeneration(tableGeneration) ||
+      if (token.isCancelled ||
+          !_isCurrentTableGeneration(tableGeneration) ||
           !_isCurrentPreviewGeneration(previewGeneration)) {
         return;
       }
       final APIResultList<SourceAware>? converted = _convertAutoFetchResults(
         result.searchResults,
       );
-      final String keyword = _resolveAutoFetchKeyword(
-        searchResults: result.searchResults,
-        fallbackInfo: result.matchedSongInfo,
-      );
       state = state.copyWith(
-        keyword: keyword,
+        // 自动获取仍交付候选和预览，但只有用户没编辑时才回填关键词。
+        keyword: _keywordEditRevision == keywordRevision
+            ? _resolveAutoFetchKeyword(
+                searchResults: result.searchResults,
+                fallbackInfo: result.matchedSongInfo,
+              )
+            : state.keyword,
         hasSubmittedSearch: true,
         pathStack: converted == null
             ? const <APIResultList<SourceAware>>[]
@@ -449,12 +469,12 @@ class SearchWorkflowController extends ChangeNotifier {
         detail: displayName,
       );
     } on Exception catch (error) {
-      if (!_isCurrentTableGeneration(tableGeneration) ||
+      if (token.isCancelled ||
+          !_isCurrentTableGeneration(tableGeneration) ||
           !_isCurrentPreviewGeneration(previewGeneration)) {
         return;
       }
       state = state.copyWith(
-        keyword: displayName,
         hasSubmittedSearch: true,
         pathStack: const <APIResultList<SourceAware>>[],
         tableState: AsyncError<List<SourceAware>>(
@@ -477,6 +497,11 @@ class SearchWorkflowController extends ChangeNotifier {
         PageNoticeSeverity.error,
         detail: error.toString(),
       );
+    } finally {
+      token.dispose();
+      if (identical(_autoFetchCancellationToken, token)) {
+        _autoFetchCancellationToken = null;
+      }
     }
   }
 
@@ -812,6 +837,7 @@ class SearchWorkflowController extends ChangeNotifier {
       return Future<void>.value();
     }
     _epochs.invalidate(_tableEpochKey);
+    _cancelAutoFetch();
     _searchCancellationToken?.cancel();
     _externalSearchDebounce?.cancel();
     _externalSearchDebounce = null;
@@ -1269,7 +1295,9 @@ class SearchWorkflowController extends ChangeNotifier {
     final AsyncViewState<List<SourceAware>> settledTableState =
         switch (currentTableState) {
           AsyncLoading<List<SourceAware>>() =>
-            const AsyncEmpty<List<SourceAware>>(message: ''),
+            const AsyncEmpty<List<SourceAware>>(
+              message: SearchTableStatusMessageCode.searchStopped,
+            ),
           AsyncPartial<List<SourceAware>>(
             data: final List<SourceAware> data,
             warningMessage: final String? warningMessage,
@@ -1798,6 +1826,7 @@ class SearchWorkflowController extends ChangeNotifier {
   }
 
   Future<void> _saveCurrentListLyricsToAndroidSaf(List<SongInfo> songs) async {
+    AndroidSafTreeOperation? operation;
     final AndroidSafTreeToken? tree = await _pickAndroidBatchSaveTree();
     if (tree == null) {
       return;
@@ -1819,6 +1848,10 @@ class SearchWorkflowController extends ChangeNotifier {
     );
 
     try {
+      operation = _dependencies.androidSafTreeOperations.register(
+        treeUris: [tree.uri],
+        cancel: token.cancel,
+      );
       final SearchBatchSaveResult result = await _saveCoordinator
           .saveAndroidBatch(
             songs: songs,
@@ -1853,6 +1886,7 @@ class SearchWorkflowController extends ChangeNotifier {
       if (_isCurrentBatchSave(batchGeneration, token)) {
         _batchCancellationToken = null;
       }
+      operation?.finish();
     }
   }
 
@@ -2278,6 +2312,7 @@ class SearchWorkflowController extends ChangeNotifier {
   }
 
   int _startTableGeneration() {
+    _cancelAutoFetch();
     return _epochs.next(_tableEpochKey);
   }
 
@@ -2286,6 +2321,7 @@ class SearchWorkflowController extends ChangeNotifier {
   }
 
   int _startPreviewGeneration() {
+    _cancelAutoFetch();
     final int generation = _epochs.next(_previewEpochKey);
     _epochs.invalidate(_previewSaveEpochKey);
     _epochs.invalidate(_translationEpochKey);
@@ -2294,6 +2330,27 @@ class SearchWorkflowController extends ChangeNotifier {
 
   bool _isCurrentPreviewGeneration(int generation) {
     return _epochs.isCurrent(_previewEpochKey, generation);
+  }
+
+  void _cancelAutoFetch() {
+    final token = _autoFetchCancellationToken;
+    if (token == null) return;
+    _autoFetchCancellationToken = null;
+    token.cancel();
+    token.dispose();
+    // 有操作替换自动获取时，结束旧页面的加载状态。
+    if (_disposed) return;
+    if (state.tableState case AsyncLoading<List<SourceAware>>(
+      message: SearchTableStatusMessageCode.autoFetching,
+    )) {
+      state = state.copyWith(
+        tableState: const AsyncEmpty<List<SourceAware>>(
+          message: SearchTableStatusMessageCode.noResults,
+        ),
+        previewPhase: SearchPreviewPhase.idle,
+        previewEmptyReason: SearchPreviewEmptyReason.noSelection,
+      );
+    }
   }
 
   int _startExternalInputGeneration() {

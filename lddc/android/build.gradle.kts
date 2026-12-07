@@ -14,6 +14,19 @@ rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
+    // Windows 上 Pub 缓存可以与工程分处不同盘符。Kotlin 增量缓存会把插件源码路径
+    // 转成相对工程根目录的路径，跨盘时直接抛出 different roots，导致编译失败。
+    // 仅对这类外部插件关闭 Kotlin 的文件级增量编译；同盘模块保持默认设置，
+    // Gradle 对未变化任务的 UP-TO-DATE 判断仍然有效，也不必迁移用户的缓存目录。
+    if (project.projectDir.toPath().root != project.rootProject.projectDir.toPath().root) {
+        // AGP 会在插件配置期间重新设置此开关，须等所有项目配置完成后注册覆盖值。
+        val crossDriveProject = project
+        gradle.projectsEvaluated {
+            crossDriveProject.tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+                incremental = false
+            }
+        }
+    }
     if (project.name == "integration_test") {
         afterEvaluate {
             val apiConfiguration = configurations.getByName("api")

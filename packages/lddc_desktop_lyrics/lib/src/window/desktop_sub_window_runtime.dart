@@ -14,6 +14,7 @@ import 'desktop_window_launch.dart';
 import 'desktop_window_lifecycle.dart';
 import 'desktop_window_method_names.dart';
 import 'desktop_window_payload_codec.dart';
+import 'desktop_window_app_configuration.dart';
 
 typedef DesktopFloatingGeometryFlushHandler = Future<bool> Function();
 typedef DesktopFloatingFlagsApplyHandler =
@@ -182,6 +183,7 @@ class DesktopSubWindowRuntime {
     _currentWindowRef = null;
     floatingContent.value = null;
     selectorContext.value = null;
+    DesktopWindowAppConfigurationRuntime.instance.clear();
     _floatingGeometryFlushHandler = null;
     _floatingFlagsApplyHandler = null;
     _selectorRuntimeDiagnosticsProvider = null;
@@ -209,6 +211,7 @@ class DesktopSubWindowRuntime {
     _currentWindowRef = null;
     floatingContent.value = null;
     selectorContext.value = null;
+    DesktopWindowAppConfigurationRuntime.instance.clear();
     _floatingGeometryFlushHandler = null;
     _floatingFlagsApplyHandler = null;
     _selectorRuntimeDiagnosticsProvider = null;
@@ -405,6 +408,9 @@ class DesktopSubWindowRuntime {
             flags: current.snapshot.flags,
           ),
           sceneDocument: sceneDocument,
+        );
+        DesktopWindowAppConfigurationRuntime.instance.applyIfNewer(
+          payload.session.appConfiguration,
         );
         return true;
       case DesktopWindowMethodNames.floatingAwaitReady:

@@ -7,6 +7,7 @@ import '../models/desktop_style_models.dart';
 import '../projection/desktop_lyrics_projection_runtime.dart';
 import '../projection/desktop_lyrics_scene.dart';
 import 'desktop_window_interaction.dart';
+import 'desktop_window_app_configuration.dart';
 
 /// 外部 foobar IPC 上报的面板尺寸坐标空间。
 ///
@@ -273,6 +274,8 @@ class DesktopPanelSessionSnapshot {
     bool visible = true,
     DesktopWindowActionSnapshot actions =
         const DesktopWindowActionSnapshot.empty(),
+    DesktopWindowAppConfiguration appConfiguration =
+        DesktopWindowAppConfiguration.defaults,
   }) {
     return DesktopPanelSessionSnapshot._(
       songId: songId,
@@ -285,6 +288,7 @@ class DesktopPanelSessionSnapshot {
       refreshRate: refreshRate,
       visible: visible,
       actions: actions,
+      appConfiguration: appConfiguration,
     );
   }
 
@@ -304,7 +308,8 @@ class DesktopPanelSessionSnapshot {
       showFurigana = true,
       refreshRate = -1,
       visible = true,
-      actions = const DesktopWindowActionSnapshot.empty();
+      actions = const DesktopWindowActionSnapshot.empty(),
+      appConfiguration = DesktopWindowAppConfiguration.defaults;
 
   const DesktopPanelSessionSnapshot._({
     required this.songId,
@@ -317,6 +322,7 @@ class DesktopPanelSessionSnapshot {
     required this.refreshRate,
     required this.visible,
     required this.actions,
+    required this.appConfiguration,
   });
 
   final String? songId;
@@ -329,6 +335,7 @@ class DesktopPanelSessionSnapshot {
   final int refreshRate;
   final bool visible;
   final DesktopWindowActionSnapshot actions;
+  final DesktopWindowAppConfiguration appConfiguration;
 }
 
 class DesktopPanelAnchorSnapshot {

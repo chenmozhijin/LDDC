@@ -12,6 +12,33 @@ import '../../../support/desktop_service_test_support.dart';
 
 void main() {
   group('DesktopPendingEffectExecutor', () {
+    test('关联库查询失败仍返回无关联follow-up，不截断切歌状态推进', () async {
+      final repository = _FakeLibraryLinkRepository()
+        ..queryError = const FileSystemException(
+          'fixture database unavailable',
+        );
+      final executor = DesktopPendingEffectExecutor(
+        libraryLinkRepository: repository,
+        loadLinkedLyrics: (_) async => throw StateError('不应加载关联歌词'),
+        runAutoFetch: (_) async => throw StateError('本批仅查询'),
+      );
+      addTearDown(executor.dispose);
+      final song = _lyrics(source: Source.local).songInfo;
+      final result = await executor.executeBatch(
+        DesktopPendingEffectBatch(
+          instanceId: 3,
+          state: _session(instanceId: 3),
+          effects: [
+            DesktopQueryLibraryLinkEffect(song: song, selectionRevision: 7),
+          ],
+        ),
+      );
+      final followUp =
+          result.followUps.single as DesktopLibraryLinkResolvedFollowUp;
+      expect(followUp.libraryLink, isNull);
+      expect(followUp.song, song);
+      expect(followUp.selectionRevision, 7);
+    });
     test('会将远端歌词保存为 JSON 并返回后续动作', () async {
       final _FakeLibraryLinkRepository repository =
           _FakeLibraryLinkRepository();
@@ -27,8 +54,7 @@ void main() {
               throw UnimplementedError();
             },
             resolveAutoSaveDirectory: () async => Directory.systemTemp,
-            fileSavePersistenceFactory: (String folder) {
-              persistence.folder = folder;
+            fileSavePersistenceFactory: () {
               return persistence;
             },
           );
@@ -48,14 +74,12 @@ void main() {
             ),
           );
 
-      expect(result.unhandledEffects, isEmpty);
       expect(result.followUps.single, isA<DesktopRemoteLyricsSavedFollowUp>());
       final DesktopRemoteLyricsSavedFollowUp followUp =
           result.followUps.single as DesktopRemoteLyricsSavedFollowUp;
       expect(followUp.lyricsPath, endsWith(r'Artist - Song｜QM(1).json'));
       expect(persistence.request, isNotNull);
-      expect(persistence.request!.lyricsFormat, LyricsFormat.json);
-      expect(persistence.request!.fileNameFormat, 'Artist - Song｜QM(1)');
+      expect(persistence.request!.fileName, 'Artist - Song｜QM(1).json');
       expect(
         jsonDecode(persistence.savedText!)['info']['source'],
         Source.qm.value,
@@ -86,6 +110,7 @@ void main() {
                 DesktopPersistLibraryLinkEffect(
                   song: song,
                   lyricsPath: r'D:\lyrics\saved.json',
+                  lyricsRevision: 1,
                   configSnapshot: const <String, Object?>{
                     'langs': <String>['orig', 'ts'],
                     'offset': 120,
@@ -96,10 +121,108 @@ void main() {
           );
 
       expect(result.followUps, isEmpty);
-      expect(result.unhandledEffects, isEmpty);
       expect(repository.savedSong, song);
       expect(repository.savedLyricsPath, r'D:\lyrics\saved.json');
       expect(repository.savedConfigSnapshot?['offset'], 120);
+    });
+
+    test('远端歌词保存失败会返回终态并继续执行后续独立 effect', () async {
+      final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository()
+        ..queryResult = LibraryLinkItem(
+          id: 7,
+          song: _lyrics(source: Source.local).songInfo,
+          key: LibraryLinkKey.fromSong(_lyrics(source: Source.local).songInfo),
+          lyricsPath: r'D:\lyrics\linked.lrc',
+          configSnapshot: const <String, Object?>{},
+        );
+      final _FakeLyricsSavePersistence persistence =
+          _FakeLyricsSavePersistence()
+            ..saveError = const FileSystemException('disk full');
+      final DesktopPendingEffectExecutor executor =
+          DesktopPendingEffectExecutor(
+            libraryLinkRepository: repository,
+            loadLinkedLyrics: (_) async => throw StateError('不应加载关联歌词'),
+            runAutoFetch: (_) async => throw StateError('本批不应搜索'),
+            resolveAutoSaveDirectory: () async => Directory.systemTemp,
+            fileSavePersistenceFactory: () => persistence,
+          );
+      addTearDown(executor.dispose);
+      final SongInfo song = _lyrics(source: Source.local).songInfo;
+
+      final DesktopPendingEffectExecutionResult result = await executor
+          .executeBatch(
+            DesktopPendingEffectBatch(
+              instanceId: 8,
+              state: _session(instanceId: 8),
+              effects: <DesktopSessionEffect>[
+                DesktopSaveRemoteLyricsEffect(
+                  lyrics: _lyrics(source: Source.qm),
+                  suggestedFileName: 'Artist - Song.json',
+                  lyricsRevision: 3,
+                ),
+                DesktopQueryLibraryLinkEffect(song: song, selectionRevision: 2),
+              ],
+            ),
+          );
+
+      expect(
+        result.followUps
+            .whereType<DesktopPersistenceFailedFollowUp>()
+            .single
+            .kind,
+        DesktopPersistenceFailureKind.remoteLyricsSave,
+      );
+      expect(
+        result.followUps.whereType<DesktopLibraryLinkResolvedFollowUp>(),
+        hasLength(1),
+      );
+      expect(
+        result.followUps.whereType<DesktopRemoteLyricsSavedFollowUp>(),
+        isEmpty,
+      );
+    });
+
+    test('关联库写回失败会返回终态且不截断后续独立查询', () async {
+      final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository()
+        ..setSongError = const FileSystemException('database unavailable');
+      final DesktopPendingEffectExecutor executor =
+          DesktopPendingEffectExecutor(
+            libraryLinkRepository: repository,
+            loadLinkedLyrics: (_) async => throw StateError('不应加载关联歌词'),
+            runAutoFetch: (_) async => throw StateError('本批不应搜索'),
+          );
+      addTearDown(executor.dispose);
+      final SongInfo song = _lyrics(source: Source.local).songInfo;
+
+      final DesktopPendingEffectExecutionResult result = await executor
+          .executeBatch(
+            DesktopPendingEffectBatch(
+              instanceId: 9,
+              state: _session(instanceId: 9),
+              effects: <DesktopSessionEffect>[
+                DesktopPersistLibraryLinkEffect(
+                  song: song,
+                  lyricsPath: r'D:\lyrics\saved.json',
+                  lyricsRevision: 4,
+                  configSnapshot: const <String, Object?>{},
+                ),
+                DesktopQueryLibraryLinkEffect(song: song, selectionRevision: 2),
+              ],
+            ),
+          );
+
+      expect(
+        result.followUps
+            .whereType<DesktopPersistenceFailedFollowUp>()
+            .single
+            .kind,
+        DesktopPersistenceFailureKind.libraryLinkWriteback,
+      );
+      expect(
+        result.followUps.whereType<DesktopLibraryLinkResolvedFollowUp>(),
+        hasLength(1),
+      );
+      expect(repository.savedSong, isNull);
     });
 
     test('会查询关联库并返回后续动作', () async {
@@ -136,7 +259,6 @@ void main() {
             ),
           );
 
-      expect(result.unhandledEffects, isEmpty);
       final DesktopLibraryLinkResolvedFollowUp followUp =
           result.followUps.single as DesktopLibraryLinkResolvedFollowUp;
       expect(followUp.song, song);
@@ -172,7 +294,6 @@ void main() {
             ),
           );
 
-      expect(result.unhandledEffects, isEmpty);
       final DesktopLibraryLinkResolvedFollowUp followUp =
           result.followUps.single as DesktopLibraryLinkResolvedFollowUp;
       expect(followUp.song, song);
@@ -211,7 +332,6 @@ void main() {
             ),
           );
 
-      expect(result.unhandledEffects, isEmpty);
       final DesktopAutoFetchResolvedFollowUp followUp =
           result.followUps.single as DesktopAutoFetchResolvedFollowUp;
       expect(followUp.song, song);
@@ -274,17 +394,20 @@ void main() {
       expect(followUp.result?.lyrics.source, Source.kg);
     });
 
-    test('clearInstance 和 dispose 都会使首次自动搜索失效', () async {
-      for (final bool disposeExecutor in <bool>[false, true]) {
+    test('切歌清理、移除实例或释放执行器会取消在途自动搜索', () async {
+      for (final action in ['clearTask', 'clearInstance', 'dispose']) {
         final Completer<AutoFetchResult> request = Completer<AutoFetchResult>();
+        RequestCancellationToken? token;
         final DesktopPendingEffectExecutor executor =
             DesktopPendingEffectExecutor(
               libraryLinkRepository: _FakeLibraryLinkRepository(),
               loadLinkedLyrics: (String lyricsPath) async {
                 throw UnimplementedError();
               },
-              runAutoFetch: (AutoFetchRequest autoFetchRequest) =>
-                  request.future,
+              runAutoFetch: (AutoFetchRequest autoFetchRequest) {
+                token = autoFetchRequest.cancellationToken;
+                return request.future;
+              },
             );
         final SongInfo song = _lyrics(source: Source.local).songInfo;
         final Future<DesktopPendingEffectExecutionResult> pending = executor
@@ -302,11 +425,21 @@ void main() {
             );
         await Future<void>.delayed(Duration.zero);
 
-        if (disposeExecutor) {
-          executor.dispose();
-        } else {
-          executor.clearInstance(7);
+        switch (action) {
+          case 'dispose':
+            executor.dispose();
+          case 'clearInstance':
+            executor.clearInstance(7);
+          case 'clearTask':
+            await executor.executeBatch(
+              DesktopPendingEffectBatch(
+                instanceId: 7,
+                state: _session(instanceId: 7),
+                effects: const [DesktopClearTaskEffect(taskKey: 'auto_fetch')],
+              ),
+            );
         }
+        expect(token?.isCancelled, isTrue, reason: action);
         request.complete(
           AutoFetchResult(
             lyrics: _lyrics(source: Source.qm),
@@ -315,11 +448,7 @@ void main() {
           ),
         );
 
-        expect(
-          (await pending).followUps,
-          isEmpty,
-          reason: disposeExecutor ? '释放后不应回灌异步结果' : '实例清理后不应回灌异步结果',
-        );
+        expect((await pending).followUps, isEmpty, reason: action);
       }
     });
   });
@@ -362,22 +491,30 @@ Lyrics _lyrics({required Source source}) {
 }
 
 class _FakeLyricsSavePersistence extends LyricsSavePersistencePort {
-  LyricsSaveRequest? request;
+  FileSaveTarget? request;
   String? savedText;
-  String folder = '';
+  Exception? saveError;
 
   @override
-  Future<String> saveBytes({
-    required LyricsSaveRequest request,
+  Future<LyricsSaveOutcome> saveBytes({
+    required FileSaveTarget target,
     required Uint8List bytes,
   }) async {
-    this.request = request;
+    if (saveError case final Exception error) {
+      throw error;
+    }
+    request = target;
     savedText = utf8.decode(bytes);
-    return '$folder\\${request.resolvedFileNameFormat}';
+    return LyricsSaveOutcome(
+      path: target.displayPath,
+      displayPath: target.displayPath,
+    );
   }
 }
 
 class _FakeLibraryLinkRepository implements LibraryLinkRepository {
+  Exception? queryError;
+  Exception? setSongError;
   LibraryLinkItem? queryResult;
   SongInfo? savedSong;
   String? savedLyricsPath;
@@ -412,7 +549,10 @@ class _FakeLibraryLinkRepository implements LibraryLinkRepository {
   Future<void> initialize() async {}
 
   @override
-  Future<LibraryLinkItem?> query(SongInfo song) async => queryResult;
+  Future<LibraryLinkItem?> query(SongInfo song) async {
+    if (queryError != null) throw queryError!;
+    return queryResult;
+  }
 
   @override
   Future<LibraryLinkItem> setSong({
@@ -420,6 +560,9 @@ class _FakeLibraryLinkRepository implements LibraryLinkRepository {
     String? lyricsPath,
     Map<String, Object?> configSnapshot = const <String, Object?>{},
   }) async {
+    if (setSongError case final Exception error) {
+      throw error;
+    }
     savedSong = song;
     savedLyricsPath = lyricsPath;
     savedConfigSnapshot = configSnapshot;

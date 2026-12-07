@@ -58,7 +58,7 @@ void main() {
       );
 
       final Map<String, Object?> result = await executor.execute(
-        uri: Uri.parse('http://complexsearch.kugou.com/v1/search/album'),
+        uri: Uri.parse('https://complexsearch.kugou.com/v1/search/album'),
         params: <String, Object?>{
           'sorttype': '0',
           'keyword': 'Kud Wafter Original SoundTrack',
@@ -110,7 +110,52 @@ void main() {
       expect(_asList(_asMap(result['data'])['info']).length, 1);
       expect(transport.calls.length, 1);
     });
+
+    test('旧搜索的三种请求只使用已验证的 HTTPS 域名', () async {
+      final response = KgHttpResponse(
+        statusCode: 200,
+        body: Uint8List.fromList(utf8.encode('{"status":1}')),
+      );
+      final transport = _FakeKgTransport(List.filled(6, response));
+      final expected = <Uri>[];
+      for (final (index, host) in [
+        (0, 'mobiles.kugou.com'),
+        (1, 'msearch.kugou.com'),
+      ]) {
+        final executor = KgRequestExecutorImpl(
+          transport: transport,
+          random: _FixedIndex(index),
+        );
+        for (final (type, path) in [
+          (SearchType.song, 'song'),
+          (SearchType.album, 'album'),
+          (SearchType.songlist, 'special'),
+        ]) {
+          await executor.legacySearch(keyword: '样本', searchType: type, page: 1);
+          expected.add(Uri.https(host, '/api/v3/search/$path'));
+        }
+      }
+      expect(transport.calls.map((call) => call.uri), expected);
+    });
   });
+}
+
+class _FixedIndex implements Random {
+  _FixedIndex(this.index);
+  final int index;
+
+  @override
+  int nextInt(int max) {
+    // 精确检查域名白名单大小，避免仅固定两个下标而漏掉第三个域名。
+    expect(max, 2);
+    return index;
+  }
+
+  @override
+  bool nextBool() => throw UnimplementedError();
+
+  @override
+  double nextDouble() => throw UnimplementedError();
 }
 
 Uint8List _gzipBody(Uint8List body) {

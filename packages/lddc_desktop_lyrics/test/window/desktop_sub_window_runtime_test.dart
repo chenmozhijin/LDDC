@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
@@ -87,6 +87,56 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('浮窗内容应用较新配置并忽略旧配置 revision', () async {
+    final _FakeRemoteWindow current = await _initializeFloatingRuntime(
+      runtime,
+      lifecycle,
+    );
+    const DesktopWindowAppConfiguration newerConfiguration =
+        DesktopWindowAppConfiguration(
+          revision: 5,
+          localeTag: 'zh-Hant',
+          themeMode: 'dark',
+        );
+
+    await current.dispatch(
+      DesktopWindowMethodNames.floatingApplyContent,
+      DesktopWindowPayloadCodec.encodeFloatingContentPayload(
+        DesktopFloatingContentPayload(
+          contentRevision: 1,
+          session: DesktopFloatingSessionSnapshot(
+            appConfiguration: newerConfiguration,
+          ),
+          sceneRef: null,
+          sceneBytes: null,
+        ),
+      ),
+    );
+    await current.dispatch(
+      DesktopWindowMethodNames.floatingApplyContent,
+      DesktopWindowPayloadCodec.encodeFloatingContentPayload(
+        DesktopFloatingContentPayload(
+          contentRevision: 2,
+          session: DesktopFloatingSessionSnapshot(
+            appConfiguration: DesktopWindowAppConfiguration(
+              revision: 4,
+              localeTag: 'en',
+              themeMode: 'light',
+            ),
+          ),
+          sceneRef: null,
+          sceneBytes: null,
+        ),
+      ),
+    );
+
+    expect(
+      DesktopWindowAppConfigurationRuntime.instance.configuration.value,
+      newerConfiguration,
+    );
+    expect(runtime.floatingContent.value?.snapshot.contentRevision, 2);
   });
 
   test('Windows 子窗口先卸载根组件再投递标准关闭', () async {

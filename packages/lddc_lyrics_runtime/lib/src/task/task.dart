@@ -1,9 +1,11 @@
 export 'android_saf_ports.dart';
+export 'android_saf_tree_operations.dart';
 export 'android_saf_lyrics_scan_usecase.dart';
 export 'android_saf_local_match_batch_usecase.dart';
 export 'android_saf_local_match_get_infos_usecase.dart';
 export 'android_saf_save_paths.dart';
 export 'batch_convert_locations.dart';
+export 'file_save_target.dart';
 export 'batch_convert_target_planner.dart';
 export 'batch_convert_usecase.dart';
 export 'dropped_song_info_resolver.dart';
@@ -12,4 +14,5 @@ export 'lyrics_mime_types.dart';
 export 'lyrics_path_template_formatter.dart';
 export 'lyrics_save_planner.dart';
 export 'lyrics_save_persistence.dart';
+export 'lyrics_save_modes.dart';
 export 'saf_batch_convert_file_io.dart';

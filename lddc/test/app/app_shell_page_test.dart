@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
@@ -17,11 +17,11 @@ import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/accessibility/app_action_semantics.dart';
 import 'package:lddc/src/core/config/config.dart';
+import 'package:lddc/src/core/i18n/i18n.dart';
 import 'package:lddc/src/core/i18n/l10n/app_localizations.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/features/search/application/search_workflow_host_mapper.dart';
 import 'package:lddc/src/features/search/application/search_workflow_providers.dart';
-import 'package:lddc/src/infra/storage/file_lyrics_save_persistence.dart';
 import 'package:lddc/src/platform/desktop/window/desktop_window_providers.dart';
 import 'package:lddc/src/platform/drag_drop/drag_drop_port.dart';
 import 'package:lddc/src/features/local_match/application/local_match_dependencies.dart';
@@ -141,7 +141,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: const AppShellPage(),
         ),
@@ -211,7 +211,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: const AppShellPage(),
         ),
@@ -234,17 +234,7 @@ void main() {
       localMatchDependenciesProvider,
     );
     final LyricsSavePersistencePort persistence = dependencies
-        .androidLyricsPersistenceFactory(
-          const AndroidSafTreeToken(
-            uri: 'content://com.android.externalstorage.documents/tree/music',
-            displayName: '内部存储',
-          ),
-          const AndroidSafTreeToken(
-            uri: 'content://com.android.externalstorage.documents/tree/exports',
-            displayName: '导出目录',
-          ),
-          LocalMatchSaveMode.specify,
-        );
+        .androidLyricsPersistenceFactory();
 
     expect(persistence, isA<AndroidSafLyricsSavePersistence>());
 
@@ -255,15 +245,22 @@ void main() {
       path: songDocumentUri,
       title: 'Song',
     );
-    final String displayPath = persistence.displayPathFor(
-      LyricsSaveRequest(
-        songInfo: songInfo,
-        lyricLangs: const <String>['zh'],
-        lyricsFormat: LyricsFormat.verbatimLrc,
-        fileNameFormat: '{title}',
-      ),
-      songDocumentUri,
-    );
+    final String displayPath = LyricsSavePlanner.planLocalMatch(
+      directoryMode: LocalMatchSaveMode.specify,
+      fileNameMode: LocalMatchFileNameMode.formatBySong,
+      localInfo: songInfo,
+      saveRootPath:
+          'content://com.android.externalstorage.documents/tree/exports',
+      songRootPath:
+          'content://com.android.externalstorage.documents/tree/music',
+      safRelativePath: 'Album/song.mp3',
+      saveTreeLabel: '导出目录',
+      lyricsInfo: null,
+      allowLyricsPlaceholder: false,
+      lyricLangs: const <String>['zh'],
+      lyricsFormat: LyricsFormat.verbatimLrc,
+      fileNameFormat: '{title}',
+    ).displayPath;
 
     expect(displayPath, startsWith('导出目录/'));
     expect(displayPath.contains('content://'), isFalse);
@@ -389,7 +386,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: DesktopSelectorWindowContent(
             instanceId: 1024,
@@ -443,7 +440,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            localizationsDelegates: appLocalizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: DesktopSelectorWindowContent(
               instanceId: 1024,
@@ -526,7 +523,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: DesktopSelectorWindowContent(
             instanceId: 2048,
@@ -648,8 +645,7 @@ ProviderContainer _createContainer({
           ).execute(request);
         },
         resolveAutoSaveDirectory: () async => Directory.systemTemp,
-        fileSavePersistenceFactory: (String folder) =>
-            FileLyricsSavePersistence(folder: folder),
+        fileSavePersistenceFactory: () => const FileLyricsSavePersistence(),
         openAssociationManager: () async {},
       ),
     ),
@@ -669,6 +665,7 @@ ProviderContainer _createContainer({
     overrides.add(
       searchWorkflowDependenciesProvider.overrideWithValue(
         SearchWorkflowDependencies(
+          androidSafTreeOperations: AndroidSafTreeOperations(),
           optionsResolver: () => repository.current.toSearchWorkflowOptions(),
           capabilities: resolvedCapability.toSearchWorkflowCapabilities(),
           lyricsApi: resolvedLyricsApi,
@@ -679,16 +676,13 @@ ProviderContainer _createContainer({
           androidSafTreePort: _FakeAndroidSafTreePort(),
           batchSaveUseCase: SearchBatchSaveLyricsUseCase(
             lyricsApi: resolvedLyricsApi,
-            persistenceFactory: (String folder) =>
-                FileLyricsSavePersistence(folder: folder),
+            persistenceFactory: () => const FileLyricsSavePersistence(),
           ),
           androidSafBatchSaveUseCase: SearchAndroidSafBatchSaveLyricsUseCase(
             lyricsApi: resolvedLyricsApi,
-            persistenceFactory: (String folder) =>
-                FileLyricsSavePersistence(folder: folder),
+            persistenceFactory: () => const FileLyricsSavePersistence(),
           ),
-          fileSavePersistenceFactory: (String folder) =>
-              FileLyricsSavePersistence(folder: folder),
+          fileSavePersistenceFactory: () => const FileLyricsSavePersistence(),
           autoFetchUseCase: AutoFetchUseCase(gateway: _NoopAutoFetchGateway()),
         ),
       ),
@@ -819,16 +813,10 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   }
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    return AndroidSafTreePage(
-      entries: const <AndroidSafTreeEntry>[],
-      nextOffset: null,
-    );
-  }
+    int chunkSize = 128,
+  }) => const Stream<List<AndroidSafTreeEntry>>.empty();
 
   @override
   Future<List<AndroidSafPersistedTree>> listPersistedTrees() async {
@@ -839,6 +827,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) async {
     return const AndroidSafTreeToken(uri: 'content://tree/test');
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}
@@ -930,12 +921,18 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('app shell 测试未配置歌单歌曲列表');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) {
     throw UnsupportedError('app shell 测试未配置歌词候选列表');
   }
 
@@ -943,6 +940,7 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     final LyricsResolveResult? result = resolveBySongId[songInfo.id ?? ''];
     if (result == null) {
@@ -952,7 +950,12 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) {
     if (path != null) {
       throw UnsupportedError('app shell 测试未配置本地歌词读取: $path');
     }

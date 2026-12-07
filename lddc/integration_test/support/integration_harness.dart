@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -856,6 +856,9 @@ class IntegrationSafTreePort implements AndroidSafTreePort {
   }
 
   @override
+  Future<void> releaseTreePermission(String uri) async {}
+
+  @override
   Future<void> persistTreePermission(String uri) async {
     persistedUris.add(uri);
   }
@@ -866,16 +869,10 @@ class IntegrationSafTreePort implements AndroidSafTreePort {
   }
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
-    return AndroidSafTreePage(
-      entries: const <AndroidSafTreeEntry>[],
-      nextOffset: null,
-    );
-  }
+    int chunkSize = 128,
+  }) => const Stream<List<AndroidSafTreeEntry>>.empty();
 
   @override
   Future<AndroidSafWriteDocumentResult> writeDocument({

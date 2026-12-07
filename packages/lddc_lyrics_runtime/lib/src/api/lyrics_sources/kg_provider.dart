@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -52,18 +53,19 @@ class KgLyricsProvider
 
   static const int _pageSize = 20;
 
+  // 主搜索、专辑曲目及歌词下载端点已用原参数验证 HTTPS 响应结构。
   static const Map<SearchType, ({String url, String module})>
   _searchTypeMapping = <SearchType, ({String url, String module})>{
     SearchType.song: (
-      url: 'http://complexsearch.kugou.com/v2/search/song',
+      url: 'https://complexsearch.kugou.com/v2/search/song',
       module: 'SearchSong',
     ),
     SearchType.album: (
-      url: 'http://complexsearch.kugou.com/v1/search/album',
+      url: 'https://complexsearch.kugou.com/v1/search/album',
       module: 'SearchAlbum',
     ),
     SearchType.songlist: (
-      url: 'http://complexsearch.kugou.com/v1/search/special',
+      url: 'https://complexsearch.kugou.com/v1/search/special',
       module: 'SearchSongRecommand',
     ),
   };
@@ -200,7 +202,7 @@ class KgLyricsProvider
           '    ',
         ).convert(payload);
         final Map<String, Object?> data = await _request(
-          uri: Uri.parse('http://openapi.kugou.com/kmr/v1/album_songlist'),
+          uri: Uri.parse('https://openapi.kugou.com/kmr/v1/album_songlist'),
           params: const <String, Object?>{},
           module: 'album_song_list',
           method: 'POST',
@@ -318,7 +320,7 @@ class KgLyricsProvider
     }
 
     final Map<String, Object?> data = await _request(
-      uri: Uri.parse('http://lyrics.kugou.com/download'),
+      uri: Uri.parse('https://lyrics.kugou.com/download'),
       params: <String, Object?>{
         'accesskey': lyricInfo.accessKey!,
         'charset': 'utf8',
@@ -453,10 +455,20 @@ class KgLyricsProvider
         data: data,
         headers: headers,
       );
+    } on RequestCancelledException {
+      // 取消是控制流，不包装成业务错误，避免触发来源回退或重新请求。
+      rethrow;
+    } on TimeoutException {
+      rethrow;
     } on LddcApiRequestException {
       rethrow;
-    } catch (error) {
-      throw LddcApiRequestException('KG API请求失败: $error');
+    } on Exception catch (error, stackTrace) {
+      // 保留协议与网络失败的原始诊断，编程错误直接交给调用方。
+      throw LddcApiRequestException(
+        'KG API请求失败: $error',
+        cause: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 

@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
-import 'package:lddc/src/infra/storage/file_lyrics_save_persistence.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -134,8 +133,7 @@ void main() {
 SearchBatchSaveLyricsUseCase _useCase(LyricsClient api) {
   return SearchBatchSaveLyricsUseCase(
     lyricsApi: api,
-    persistenceFactory: (String folder) =>
-        FileLyricsSavePersistence(folder: folder),
+    persistenceFactory: () => const FileLyricsSavePersistence(),
   );
 }
 
@@ -201,12 +199,18 @@ class _FakeLyricsApi implements LyricsClient {
   }
 
   @override
-  Future<APIResultList<SongInfo>> getSonglist(SongListInfo songListInfo) async {
+  Future<APIResultList<SongInfo>> getSonglist(
+    SongListInfo songListInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('批量保存测试场景不支持读取歌单');
   }
 
   @override
-  Future<APIResultList<LyricInfo>> getLyricslist(SongInfo songInfo) async {
+  Future<APIResultList<LyricInfo>> getLyricslist(
+    SongInfo songInfo, {
+    RequestCancellationToken? cancellationToken,
+  }) async {
     throw UnsupportedError('批量保存测试场景不支持候选歌词列表');
   }
 
@@ -214,12 +218,18 @@ class _FakeLyricsApi implements LyricsClient {
   Future<LyricsResolveResult> resolveSongLyrics({
     required SongInfo songInfo,
     required bool autoSelect,
+    RequestCancellationToken? cancellationToken,
   }) async {
     throw UnsupportedError('批量保存测试场景不支持歌词解析');
   }
 
   @override
-  Future<Lyrics> getLyrics({Object? info, String? path, Object? data}) async {
+  Future<Lyrics> getLyrics({
+    Object? info,
+    String? path,
+    Object? data,
+    RequestCancellationToken? cancellationToken,
+  }) async {
     final SongInfo song = switch (info) {
       SongInfo value => value,
       LyricInfo value => value.songInfo,

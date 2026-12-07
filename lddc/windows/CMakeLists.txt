@@ -32,6 +32,8 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+enable_testing()
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
@@ -44,6 +46,18 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=0")
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 endfunction()
+
+# 原生边界测试直接编译 runner 共用源码，不链接 Flutter，也不进入默认应用构建。
+add_executable(lddc_native_unit_tests EXCLUDE_FROM_ALL
+  "runner/utf16_utils.cpp"
+  "runner/desktop_drag_drop_data.cpp"
+  "native_tests/windows_native_boundary_test.cpp"
+)
+APPLY_STANDARD_SETTINGS(lddc_native_unit_tests)
+target_compile_definitions(lddc_native_unit_tests PRIVATE "NOMINMAX")
+target_compile_options(lddc_native_unit_tests PRIVATE "/utf-8")
+target_include_directories(lddc_native_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runner")
+add_test(NAME lddc_native_unit_tests COMMAND lddc_native_unit_tests)
 
 # Flutter library and tool build rules.
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")

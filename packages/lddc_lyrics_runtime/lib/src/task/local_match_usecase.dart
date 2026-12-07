@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../network/request_cancellation.dart';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -6,7 +7,10 @@ import 'package:path/path.dart' as p;
 import '../audio_tag/audio_tag_port.dart';
 import '../auto_fetch/auto_fetch.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
-import '../files/background_file_io.dart';
+import '../files/file_lyrics_save_persistence.dart';
+import 'lyrics_save_modes.dart';
+
+export 'lyrics_save_modes.dart';
 import 'local_match_file_scanner.dart';
 import 'lyrics_save_persistence.dart';
 import 'lyrics_save_planner.dart';
@@ -17,6 +21,7 @@ class LocalMatchSongEntry {
     required this.songInfo,
     required this.rootPath,
     this.displayPath,
+    this.safRelativePath,
   });
 
   final SongInfo songInfo;
@@ -27,36 +32,9 @@ class LocalMatchSongEntry {
   /// 安卓端 [SongInfo.path] 是 `content://…%2F…` 编码 URI，展示层不得再解析 URI，
   /// 因此这里在扫描阶段就把可读文本随条目带出来；桌面端为 null，直接展示本地路径。
   final String? displayPath;
-}
 
-/// 本地匹配保存模式，对齐Python版 `SaveMode`。
-enum LocalMatchSaveMode {
-  mirror(0),
-  song(1),
-  specify(2);
-
-  const LocalMatchSaveMode(this.code);
-  final int code;
-}
-
-/// 本地匹配文件名模式，对齐Python版 `FileNameMode`。
-enum LocalMatchFileNameMode {
-  formatByLyrics(0),
-  formatBySong(1),
-  song(2);
-
-  const LocalMatchFileNameMode(this.code);
-  final int code;
-}
-
-/// 本地匹配“保存到标签”模式，对齐Python版 `LocalMatchSave2TagMode`。
-enum LocalMatchSaveToTagMode {
-  onlyFile(0),
-  onlyTag(1),
-  both(2);
-
-  const LocalMatchSaveToTagMode(this.code);
-  final int code;
+  /// 授权树内实际目录名与音频文件名，由扫描提供，用于保存落点和命名。
+  final String? safRelativePath;
 }
 
 /// 单条本地匹配状态类型，对齐Python版 `LocalMatchingStatusType`。
@@ -142,6 +120,8 @@ class LocalMatchRunOptions {
     required List<Source> sources,
     required this.skipExistingLyrics,
     this.saveRootPath,
+    this.songTreeLabel,
+    this.saveTreeLabel,
     this.fileNameFormat = '%<artist> - %<title> (%<id>)',
     this.skipInstLyrics = true,
     this.id3Version = Id3Version.v23,
@@ -159,6 +139,8 @@ class LocalMatchRunOptions {
   final List<Source> sources;
   final bool skipExistingLyrics;
   final String? saveRootPath;
+  final String? songTreeLabel;
+  final String? saveTreeLabel;
   final String fileNameFormat;
   final bool skipInstLyrics;
   final Id3Version id3Version;
@@ -186,23 +168,19 @@ class LocalMatchResult {
 
 /// 取消令牌：`GetInfos` 与 `LocalMatch` 阶段共用。
 class LocalMatchCancellationToken {
-  bool _cancelled = false;
-  final Completer<void> _cancelledCompleter = Completer<void>();
+  // 扫描的协作式检查与自动获取的真实网络取消共用一个状态。
+  final RequestCancellationToken requestToken = RequestCancellationToken();
 
-  bool get isCancelled => _cancelled;
+  bool get isCancelled => requestToken.isCancelled;
 
-  Future<void> get cancelled => _cancelledCompleter.future;
+  Future<void> get cancelled => requestToken.whenCancelled;
 
   void cancel() {
-    if (_cancelled) {
-      return;
-    }
-    _cancelled = true;
-    _cancelledCompleter.complete();
+    requestToken.cancel();
   }
 
   void throwIfCancelled() {
-    if (_cancelled) {
+    if (isCancelled) {
       throw const _LocalMatchCancelled();
     }
   }
@@ -567,7 +545,8 @@ class LocalMatchUseCase {
     final LocalMatchCancellationToken token =
         cancellationToken ?? LocalMatchCancellationToken();
 
-    final String fileNameFormat = options.fileNameFormat;
+    final persistence =
+        lyricsPersistencePort ?? const FileLyricsSavePersistence();
     final bool skipInstLyrics = options.skipInstLyrics;
 
     final int total = entrySnapshot.length;
@@ -594,16 +573,31 @@ class LocalMatchUseCase {
 
       try {
         token.throwIfCancelled();
-        if (options.skipExistingLyrics &&
-            await _checkSkipExistingLyrics(
-              info: info,
-              options: options,
-              fileNameFormat: fileNameFormat,
-              songRootPath: entry.rootPath,
-              langs: options.langs,
-              lyricsPersistencePort: lyricsPersistencePort,
-              cancellationToken: token,
-            )) {
+        final needsFile =
+            info.fromCue ||
+            options.saveToTagMode != LocalMatchSaveToTagMode.onlyTag;
+        LyricsSavePlan? savePlan = needsFile
+            ? _planSave(entry, options, null)
+            : null;
+        // 云端命名在匹配完成前不能猜测；已能确定的目标检查后保留同一实例供保存。
+        final existingTag =
+            options.skipExistingLyrics &&
+            !info.fromCue &&
+            options.saveToTagMode != LocalMatchSaveToTagMode.onlyFile &&
+            info.path != null &&
+            await _mediaGateway.hasLyricsTag(info.path!);
+        token.throwIfCancelled();
+        final earlyTarget = savePlan?.target;
+        final existingFile =
+            options.skipExistingLyrics &&
+            !existingTag &&
+            earlyTarget != null &&
+            persistence is LyricsSaveExistencePort &&
+            await (persistence as LyricsSaveExistencePort).exists(
+              target: earlyTarget,
+            );
+        token.throwIfCancelled();
+        if (existingTag || existingFile) {
           latestStatus = LocalMatchingStatus(
             type: LocalMatchingStatusType.skipExisting,
             index: index,
@@ -619,7 +613,7 @@ class LocalMatchUseCase {
             info: info,
             minScore: options.minScore,
             sources: options.sources,
-            shouldCancel: () => token.isCancelled,
+            cancellationToken: token.requestToken,
           ),
         );
         token.throwIfCancelled();
@@ -636,6 +630,34 @@ class LocalMatchUseCase {
           continue;
         }
 
+        if (needsFile && savePlan?.target == null) {
+          savePlan = _planSave(entry, options, autoFetchResult.matchedSongInfo);
+          final resolvedTarget = savePlan.target;
+          if (resolvedTarget == null) {
+            latestStatus = LocalMatchingStatus(
+              type: LocalMatchingStatusType.saveFail,
+              index: index,
+              text: '计算歌词保存路径失败',
+            );
+            statuses.add(latestStatus);
+            continue;
+          }
+          if (options.skipExistingLyrics &&
+              persistence is LyricsSaveExistencePort &&
+              await (persistence as LyricsSaveExistencePort).exists(
+                target: resolvedTarget,
+              )) {
+            token.throwIfCancelled();
+            latestStatus = LocalMatchingStatus(
+              type: LocalMatchingStatusType.skipExisting,
+              index: index,
+              text: '跳过已存在的歌词',
+            );
+            skipCount += 1;
+            statuses.add(latestStatus);
+            continue;
+          }
+        }
         token.throwIfCancelled();
         final String lyricsText = convert2(
           lyrics: lyrics,
@@ -647,55 +669,14 @@ class LocalMatchUseCase {
         String? savePath;
         String? saveDisplayPath;
         bool fileWriteCompleted = false;
-        if (info.fromCue ||
-            options.saveToTagMode != LocalMatchSaveToTagMode.onlyTag) {
+        if (needsFile) {
           token.throwIfCancelled();
-          final SongInfo persistenceSongInfo = _resolvePersistenceSongInfo(
-            localInfo: info,
-            matchedSongInfo: autoFetchResult.matchedSongInfo,
-            fileNameMode: options.fileNameMode,
+          final outcome = await persistence.saveText(
+            target: savePlan!.target!,
+            text: lyricsText,
           );
-          if (lyricsPersistencePort != null) {
-            final LyricsSaveOutcome outcome = await lyricsPersistencePort
-                .saveText(
-                  request: LyricsSaveRequest(
-                    songInfo: persistenceSongInfo,
-                    lyricLangs: options.langs,
-                    lyricsFormat: options.lyricsFormat,
-                    fileNameFormat: fileNameFormat,
-                  ),
-                  text: lyricsText,
-                );
-            savePath = outcome.path;
-            saveDisplayPath = outcome.displayPath;
-          } else {
-            final LyricsSavePlan savePlan = LyricsSavePlanner.planLocalMatch(
-              directoryMode: _toPlannerDirectoryMode(options.saveMode),
-              fileNameMode: _toPlannerFileNameMode(options.fileNameMode),
-              localInfo: info,
-              lyricsFormat: options.lyricsFormat,
-              fileNameFormat: fileNameFormat,
-              lyricLangs: options.langs,
-              saveRootPath: options.saveRootPath,
-              lyricsInfo: autoFetchResult.matchedSongInfo,
-              allowLyricsPlaceholder: false,
-              songRootPath: entry.rootPath,
-            );
-            if (!savePlan.isSuccess) {
-              latestStatus = LocalMatchingStatus(
-                type: LocalMatchingStatusType.saveFail,
-                index: index,
-                text: '计算歌词保存路径失败',
-              );
-              statuses.add(latestStatus);
-              continue;
-            }
-            final String targetPath = savePlan.displayPath;
-            savePath = await BackgroundFileIo.writeText(
-              path: targetPath,
-              text: lyricsText,
-            );
-          }
+          savePath = outcome.path;
+          saveDisplayPath = outcome.displayPath;
           fileWriteCompleted = true;
         }
 
@@ -807,162 +788,25 @@ class LocalMatchUseCase {
     );
   }
 
-  Future<bool> _checkSkipExistingLyrics({
-    required SongInfo info,
-    required LocalMatchRunOptions options,
-    required String fileNameFormat,
-    required String? songRootPath,
-    required List<String> langs,
-    required LyricsSavePersistencePort? lyricsPersistencePort,
-    required LocalMatchCancellationToken cancellationToken,
-  }) async {
-    final String? songPath = info.path;
-    if (options.saveToTagMode != LocalMatchSaveToTagMode.onlyFile) {
-      final bool songFileHasLyrics =
-          songPath != null && songPath.trim().isNotEmpty
-          ? await _mediaGateway.hasLyricsTag(songPath)
-          : false;
-      if (songFileHasLyrics) {
-        return true;
-      }
-      if (options.saveToTagMode == LocalMatchSaveToTagMode.onlyTag) {
-        return false;
-      }
-      cancellationToken.throwIfCancelled();
-    }
-
-    final LyricsSaveRequest request = LyricsSaveRequest(
-      songInfo: _resolvePersistenceSongInfo(
-        localInfo: info,
-        matchedSongInfo: null,
-        fileNameMode: options.fileNameMode,
-      ),
-      lyricLangs: langs,
-      lyricsFormat: options.lyricsFormat,
-      fileNameFormat: fileNameFormat,
-    );
-    final bool lyricsFileExists;
-    if (lyricsPersistencePort
-        case final LyricsSaveExistencePort existencePort) {
-      lyricsFileExists = await existencePort.exists(request: request);
-    } else {
-      final LyricsSavePlan savePlan = LyricsSavePlanner.planLocalMatch(
-        directoryMode: _toPlannerDirectoryMode(options.saveMode),
-        fileNameMode: _toPlannerFileNameMode(options.fileNameMode),
-        localInfo: info,
-        lyricsFormat: options.lyricsFormat,
-        fileNameFormat: fileNameFormat,
-        lyricLangs: langs,
-        saveRootPath: options.saveRootPath,
-        lyricsInfo: null,
-        allowLyricsPlaceholder: false,
-        songRootPath: songRootPath,
-      );
-      lyricsFileExists = savePlan.isSuccess
-          // 本地匹配可能在用户启动后连续检查大量目标文件；这里保持异步 IO，
-          // 避免把磁盘 stat 压回 UI isolate。Dart lint 面向普通短路径场景，
-          // 本批任务链的性能边界以“不阻塞交互线程”为准。
-          // ignore: avoid_slow_async_io
-          ? await File(savePlan.displayPath).exists()
-          : false;
-    }
-    return lyricsFileExists;
-  }
-
-  SongInfo _resolvePersistenceSongInfo({
-    required SongInfo localInfo,
-    required SongInfo? matchedSongInfo,
-    required LocalMatchFileNameMode fileNameMode,
-  }) {
-    return switch (fileNameMode) {
-      LocalMatchFileNameMode.formatByLyrics when matchedSongInfo != null =>
-        matchedSongInfo,
-      _ => localInfo,
-    };
-  }
-}
-
-LyricsSaveDirectoryMode _toPlannerDirectoryMode(LocalMatchSaveMode mode) {
-  return switch (mode) {
-    LocalMatchSaveMode.mirror => LyricsSaveDirectoryMode.mirrorSourceRoot,
-    LocalMatchSaveMode.song => LyricsSaveDirectoryMode.songDirectory,
-    LocalMatchSaveMode.specify => LyricsSaveDirectoryMode.folder,
-  };
-}
-
-LyricsSaveFileNameMode _toPlannerFileNameMode(LocalMatchFileNameMode mode) {
-  return switch (mode) {
-    LocalMatchFileNameMode.formatByLyrics =>
-      LyricsSaveFileNameMode.templateByLyrics,
-    LocalMatchFileNameMode.formatBySong =>
-      LyricsSaveFileNameMode.templateBySong,
-    LocalMatchFileNameMode.song => LyricsSaveFileNameMode.sourceBasename,
-  };
-}
-
-/// 保存路径解析结果（成功）。
-class LocalMatchSavePathResolved extends LocalMatchSavePathResolution {
-  const LocalMatchSavePathResolved(this.path);
-
-  final String path;
-}
-
-/// 保存路径解析结果（失败）。
-class LocalMatchSavePathError extends LocalMatchSavePathResolution {
-  const LocalMatchSavePathError(this.code);
-
-  final int code;
-}
-
-/// 保存路径解析结果基类。
-sealed class LocalMatchSavePathResolution {
-  const LocalMatchSavePathResolution();
-}
-
-/// 路径占位符与保存路径计算器，对齐Python版 `get_local_match_save_path`。
-class LocalMatchSavePathResolver {
-  const LocalMatchSavePathResolver._();
-
-  static LocalMatchSavePathResolution resolve({
-    required LocalMatchSaveMode saveMode,
-    required LocalMatchFileNameMode fileNameMode,
-    required SongInfo localInfo,
-    required LyricsFormat lyricsFormat,
-    required String fileNameFormat,
-    required List<String> langs,
-    required String? saveRootPath,
-    required SongInfo? cloudInfo,
-    required bool allowPlaceholder,
-    required String? songRootPath,
-  }) {
-    final LyricsSavePlan plan = LyricsSavePlanner.planLocalMatch(
-      directoryMode: _toPlannerDirectoryMode(saveMode),
-      fileNameMode: _toPlannerFileNameMode(fileNameMode),
-      localInfo: localInfo,
-      lyricsFormat: lyricsFormat,
-      fileNameFormat: fileNameFormat,
-      lyricLangs: langs,
-      saveRootPath: saveRootPath,
-      lyricsInfo: cloudInfo,
-      allowLyricsPlaceholder: allowPlaceholder,
-      songRootPath: songRootPath,
-    );
-    if (plan.isSuccess) {
-      return LocalMatchSavePathResolved(plan.displayPath);
-    }
-    return LocalMatchSavePathError(_legacySavePathErrorCode(plan.errorCode));
-  }
-}
-
-int _legacySavePathErrorCode(LyricsSavePlanErrorCode? code) {
-  return switch (code) {
-    LyricsSavePlanErrorCode.missingSaveRoot => -1,
-    LyricsSavePlanErrorCode.missingLyricsInfo => -2,
-    LyricsSavePlanErrorCode.missingSongRoot => -3,
-    LyricsSavePlanErrorCode.missingSongPath => -4,
-    LyricsSavePlanErrorCode.songOutsideRoot => -4,
-    null => -4,
-  };
+  LyricsSavePlan _planSave(
+    LocalMatchSongEntry entry,
+    LocalMatchRunOptions options,
+    SongInfo? lyricsInfo,
+  ) => LyricsSavePlanner.planLocalMatch(
+    directoryMode: options.saveMode,
+    fileNameMode: options.fileNameMode,
+    localInfo: entry.songInfo,
+    lyricsFormat: options.lyricsFormat,
+    fileNameFormat: options.fileNameFormat,
+    lyricLangs: options.langs,
+    saveRootPath: options.saveRootPath,
+    lyricsInfo: lyricsInfo,
+    allowLyricsPlaceholder: false,
+    songRootPath: entry.rootPath,
+    safRelativePath: entry.safRelativePath,
+    songTreeLabel: options.songTreeLabel,
+    saveTreeLabel: options.saveTreeLabel,
+  );
 }
 
 String _canonicalFilePath(String input) {

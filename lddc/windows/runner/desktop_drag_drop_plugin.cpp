@@ -9,12 +9,12 @@
 #include <string>
 #include <vector>
 
+#include "desktop_drag_drop_data.h"
 #include "utils.h"
 
 namespace {
 
 constexpr char kChannelName[] = "lddc/desktop_drag_drop";
-constexpr size_t kPrivateDataMaxBytes = 1024 * 1024;
 constexpr wchar_t kFoobarRawFormat[] = L"foobar2000_playable_location_format";
 constexpr wchar_t kAimpRawFormat[] = L"ACL.FileURIs";
 constexpr wchar_t kAimpTextFormat[] = L"text/aimp-uri-list";
@@ -35,7 +35,7 @@ std::string ClipboardFormatName(CLIPFORMAT format) {
   if (copied <= 0) {
     return std::string();
   }
-  return Utf8FromUtf16(name);
+  return Utf8FromUtf16(name, static_cast<size_t>(copied));
 }
 
 std::vector<std::string> EnumerateFormats(IDataObject* data_object) {
@@ -78,28 +78,17 @@ bool ReadHGlobalBytes(IDataObject* data_object, CLIPFORMAT format,
       medium.tymed != TYMED_HGLOBAL || medium.hGlobal == nullptr) {
     return false;
   }
-  const SIZE_T size = ::GlobalSize(medium.hGlobal);
-  bool ok = false;
-  if (size > 0 && size <= kPrivateDataMaxBytes) {
-    const void* locked = ::GlobalLock(medium.hGlobal);
-    if (locked != nullptr) {
-      const auto* first = static_cast<const uint8_t*>(locked);
-      bytes->assign(first, first + size);
-      ::GlobalUnlock(medium.hGlobal);
-      ok = true;
-    }
-  }
+  const bool ok = lddc::windows::CopyHGlobalBytes(medium.hGlobal, bytes);
   ::ReleaseStgMedium(&medium);
   return ok;
 }
 
 std::string ReadUnicodeText(IDataObject* data_object) {
   std::vector<uint8_t> bytes;
-  if (!ReadHGlobalBytes(data_object, CF_UNICODETEXT, &bytes) ||
-      bytes.size() < sizeof(wchar_t)) {
+  if (!ReadHGlobalBytes(data_object, CF_UNICODETEXT, &bytes)) {
     return std::string();
   }
-  return Utf8FromUtf16(reinterpret_cast<const wchar_t*>(bytes.data()));
+  return lddc::windows::DecodeUnicodeTextBytes(bytes);
 }
 
 std::vector<std::string> ReadDroppedFiles(IDataObject* data_object) {
@@ -126,7 +115,8 @@ std::vector<std::string> ReadDroppedFiles(IDataObject* data_object) {
       continue;
     }
     path.resize(length);
-    files.push_back(Utf8FromUtf16(path.c_str()));
+    // 长度来自 Shell API 的返回值，转换时继续使用该显式边界。
+    files.push_back(Utf8FromUtf16(path.data(), path.size()));
   }
   ::ReleaseStgMedium(&medium);
   return files;

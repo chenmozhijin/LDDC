@@ -55,6 +55,7 @@ extension SearchUiAppLocalizationsMapper on AppLocalizations {
       SearchUiTextKey.tableStatusFetchingSongList =>
         searchTableStatusFetchingSongList,
       SearchUiTextKey.tableStatusNoResults => searchTableStatusNoResults,
+      SearchUiTextKey.tableStatusSearchStopped => searchTableStatusStopped,
       SearchUiTextKey.tableStatusEmptyList => searchTableStatusEmptyList,
       SearchUiTextKey.tableStatusUnsupportedSearchType =>
         searchTableStatusUnsupportedSearchType,

@@ -54,6 +54,8 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
   @override
   OpenLyricsPageState build() {
     ref.onDispose(() {
+      // 使全部在途输入失效，异步完成后不能再写已销毁的 notifier。
+      _inputEpoch.invalidate();
       final PickedAudioFileHandle? audioFileHandle = _activeAudioFileHandle;
       final OpenLyricsInputPicker? inputPicker = _inputPickerCache;
       if (audioFileHandle != null && inputPicker != null) {
@@ -104,18 +106,18 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
       final PickedFileHandle? file = await _inputPicker.pickLyricsFile(
         initialDirectory: _resolveInitialDirectory(),
       );
-      if (file == null) {
-        state = state.copyWith(isOpening: false);
+      // 用户可能在选择器等待期间打开了另一份歌词或退出页面，过期结果无需读盘。
+      if (file == null || !_isCurrentGeneration(generation)) {
         return;
       }
       final Uint8List bytes = await _fileReader.readPickedFile(file);
+      if (!_isCurrentGeneration(generation)) {
+        return;
+      }
       final String rawText = OpenLyricsInputDecoder().decodeLyricsFile(
         data: bytes,
         path: file.path ?? file.name,
       );
-      if (!_isCurrentGeneration(generation)) {
-        return;
-      }
       await _replaceInput(
         generation: generation,
         inputType: OpenLyricsInputType.lyricsFile,
@@ -125,12 +127,14 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
         lyricsFileBytes: bytes,
       );
     } on Exception catch (error) {
+      if (!_isCurrentGeneration(generation)) return;
       _emitNotice(
         OpenLyricsNoticeCode.openFailed,
         PageNoticeSeverity.error,
         detail: error.toString(),
       );
-      state = state.copyWith(isOpening: false);
+    } finally {
+      _finishOpening(generation);
     }
   }
 
@@ -147,13 +151,14 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
     state = state.copyWith(isOpening: true, clearNotice: true);
     try {
       final Uint8List bytes = await _fileReader.readLocalPath(normalizedPath);
+      // 拖入的旧文件读完后同样先检查代际，避免为已经换掉的输入做解码。
+      if (!_isCurrentGeneration(generation)) {
+        return;
+      }
       final String rawText = OpenLyricsInputDecoder().decodeLyricsFile(
         data: bytes,
         path: normalizedPath,
       );
-      if (!_isCurrentGeneration(generation)) {
-        return;
-      }
       await _replaceInput(
         generation: generation,
         inputType: OpenLyricsInputType.lyricsFile,
@@ -163,12 +168,14 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
         lyricsFileBytes: bytes,
       );
     } on Exception catch (error) {
+      if (!_isCurrentGeneration(generation)) return;
       _emitNotice(
         OpenLyricsNoticeCode.openFailed,
         PageNoticeSeverity.error,
         detail: error.toString(),
       );
-      state = state.copyWith(isOpening: false);
+    } finally {
+      _finishOpening(generation);
     }
   }
 
@@ -180,8 +187,15 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
       pickedFile = await _inputPicker.pickAudioFile(
         initialDirectory: _resolveInitialDirectory(),
       );
+      if (!_isCurrentGeneration(generation)) {
+        final PickedAudioFileHandle? staleFile = pickedFile;
+        pickedFile = null;
+        if (staleFile != null) {
+          await _safeReleaseAudioFile(staleFile);
+        }
+        return;
+      }
       if (pickedFile == null) {
-        state = state.copyWith(isOpening: false);
         return;
       }
       final String? songPath = pickedFile.targetPath;
@@ -194,11 +208,18 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
         fileDescriptorNameHint: pickedFile.fileDescriptorNameHint,
       );
       if (!_isCurrentGeneration(generation)) {
-        await _inputPicker.releaseAudioFile(pickedFile);
+        final PickedAudioFileHandle staleFile = pickedFile;
+        pickedFile = null;
+        await _safeReleaseAudioFile(staleFile);
         return;
       }
       if (rawText == null || rawText.trim().isEmpty) {
-        await _safeReleaseAudioFile(pickedFile);
+        final PickedAudioFileHandle emptyFile = pickedFile;
+        pickedFile = null;
+        await _safeReleaseAudioFile(emptyFile);
+        if (!_isCurrentGeneration(generation)) {
+          return;
+        }
         state = state.copyWith(isOpening: false);
         _emitNotice(
           OpenLyricsNoticeCode.noEmbeddedLyrics,
@@ -206,24 +227,43 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
         );
         return;
       }
+      final PickedAudioFileHandle acceptedFile = pickedFile;
+      final String acceptedName = pickedFile.name;
+      pickedFile = null;
       await _replaceInput(
         generation: generation,
         inputType: OpenLyricsInputType.songFile,
-        inputName: pickedFile.name,
+        inputName: acceptedName,
         inputPath: songPath,
         rawText: rawText,
-        audioFileHandle: pickedFile,
+        audioFileHandle: acceptedFile,
       );
     } on Exception catch (error) {
-      if (pickedFile != null) {
-        await _safeReleaseAudioFile(pickedFile);
+      final PickedAudioFileHandle? failedFile = pickedFile;
+      pickedFile = null;
+      if (failedFile != null) {
+        await _safeReleaseAudioFile(failedFile);
       }
+      if (!_isCurrentGeneration(generation)) return;
       _emitNotice(
         OpenLyricsNoticeCode.openFailed,
         PageNoticeSeverity.error,
         detail: error.toString(),
       );
-      state = state.copyWith(isOpening: false);
+    } catch (_) {
+      final PickedAudioFileHandle? failedFile = pickedFile;
+      pickedFile = null;
+      if (failedFile != null) {
+        await _safeReleaseAudioFile(failedFile);
+      }
+      rethrow;
+    } finally {
+      final PickedAudioFileHandle? unownedFile = pickedFile;
+      pickedFile = null;
+      if (unownedFile != null) {
+        await _safeReleaseAudioFile(unownedFile);
+      }
+      _finishOpening(generation);
     }
   }
 
@@ -261,12 +301,14 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
         rawText: rawText,
       );
     } on Exception catch (error) {
+      if (!_isCurrentGeneration(generation)) return;
       _emitNotice(
         OpenLyricsNoticeCode.openFailed,
         PageNoticeSeverity.error,
         detail: error.toString(),
       );
-      state = state.copyWith(isOpening: false);
+    } finally {
+      _finishOpening(generation);
     }
   }
 
@@ -603,7 +645,25 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
     _translationRequestId += 1;
     _conversionRequestId += 1;
     _saveRequestId += 1;
-    await _releaseCurrentAudioHandle();
+    try {
+      await _releaseCurrentAudioHandle();
+    } catch (error, stack) {
+      // 新句柄已由调用方移交，但释放旧句柄失败时尚未成为活动句柄。
+      // 此处负责结束新句柄所有权，且清理失败不能替换最初的错误和堆栈。
+      if (audioFileHandle != null) {
+        try {
+          await _safeReleaseAudioFile(audioFileHandle);
+        } catch (_) {
+          // 只保留原始失败；不重试可能已关闭并被系统复用的整数 fd。
+        }
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
+    // 释放旧音频句柄也会 await，期间新输入可能已取得所有权，必须再次核对。
+    if (!_isCurrentGeneration(generation)) {
+      if (audioFileHandle != null) await _safeReleaseAudioFile(audioFileHandle);
+      return;
+    }
     _activeAudioFileHandle = audioFileHandle;
     state = state.copyWith(
       inputType: inputType,
@@ -646,6 +706,13 @@ class OpenLyricsPageController extends Notifier<OpenLyricsPageState> {
 
   bool _isCurrentGeneration(int generation) {
     return _inputEpoch.isCurrent(generation);
+  }
+
+  void _finishOpening(int generation) {
+    // 包括 Error 的退出路径也释放忙碌状态，但旧请求不能终结新请求的 opening。
+    if (_isCurrentGeneration(generation) && state.isOpening) {
+      state = state.copyWith(isOpening: false);
+    }
   }
 
   String? _resolveInitialDirectory() {

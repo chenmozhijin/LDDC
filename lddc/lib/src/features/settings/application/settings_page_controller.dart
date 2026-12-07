@@ -1,4 +1,5 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 import '../../../core/capability/capability.dart';
 import '../../../core/config/config.dart';
@@ -16,13 +17,28 @@ class SettingsPageController extends _$SettingsPageController {
   PageActionState _action = const PageActionState();
   final OperationEpoch _configWriteEpoch = OperationEpoch();
   Future<void> _configWriteTail = Future<void>.value();
+  Future<void> _saveRootOperationTail = Future<void>.value();
+  final OperationEpoch _treeLoadEpoch = OperationEpoch();
+  List<AndroidSafPersistedTree> _persistedTrees = const [];
+  bool _isLoadingTrees = false;
+  bool _hasTreesError = false;
+  String? _releasingTreeUri;
+  bool _defaultSaveRootAuthorizationRequired = false;
+  bool _saveRootAuthorizationInitialized = false;
+  AppConfig? _lastCommittedConfig;
 
   @override
   PageViewState<SettingsPagePayload> build() {
     final SettingsPageDependencies dependencies = ref.watch(
       settingsPageDependenciesProvider,
     );
+    if (!_saveRootAuthorizationInitialized) {
+      _defaultSaveRootAuthorizationRequired =
+          dependencies.defaultSaveRootAuthorizationRequired;
+      _saveRootAuthorizationInitialized = true;
+    }
     final AppConfig config = dependencies.config;
+    _lastCommittedConfig ??= config;
     final AppCapability capability = dependencies.capability;
     if (_showDesktopSections(capability) == false &&
         (_activeSection == SettingsSection.tools ||
@@ -61,25 +77,44 @@ class SettingsPageController extends _$SettingsPageController {
   /// 安卓端不支持 `pickDirectory`（SAF 没有"选目录并返回本地路径"的能力），
   /// 依赖实现会抛 `UnsupportedError`。此前未捕获，用户看到的是"按钮点了没反应"
   /// 加一条未处理异常；这里按搜索页同样的方式捕获并给出可解释提示。
-  Future<void> pickDefaultSavePath() async {
-    final SettingsPageDependencies dependencies = ref.read(
-      settingsPageDependenciesProvider,
-    );
-    final String initialDirectory = dependencies.config.storage.defaultSavePath
-        .trim();
-    final String? selectedPath;
-    try {
-      selectedPath = await dependencies.pickDirectory(
-        initialDirectory: initialDirectory.isEmpty ? null : initialDirectory,
+  Future<void> pickDefaultSavePath() {
+    return _queueSaveRootOperation(() async {
+      final SettingsPageDependencies dependencies = ref.read(
+        settingsPageDependenciesProvider,
       );
-    } on UnsupportedError {
-      setNotice(SettingsNoticeCode.directoryPickerUnsupported);
-      return;
-    }
-    if (selectedPath == null || selectedPath.trim().isEmpty) {
-      return;
-    }
-    await updateDefaultSavePath(selectedPath);
+      final String initialDirectory = dependencies
+          .config
+          .storage
+          .defaultSavePath
+          .trim();
+      final String? selectedPath;
+      try {
+        selectedPath = await dependencies.pickDirectory(
+          initialDirectory: initialDirectory.isEmpty ? null : initialDirectory,
+        );
+      } on UnsupportedError {
+        setNotice(SettingsNoticeCode.directoryPickerUnsupported);
+        return;
+      } on Object catch (error, stackTrace) {
+        _logFailure(
+          action: 'pickDefaultSavePath',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        setNotice(SettingsNoticeCode.defaultSaveRootAuthorizationFailed);
+        return;
+      }
+      if (selectedPath == null || selectedPath.trim().isEmpty) {
+        return;
+      }
+      await _updateConfig(
+        <String, Object?>{
+          ConfigKey.storageDefaultSavePath: selectedPath.trim(),
+        },
+        successCode: SettingsNoticeCode.defaultSavePathUpdated,
+        saveRootOperationAlreadyQueued: true,
+      );
+    });
   }
 
   Future<void> restoreDefaultSavePath() {
@@ -87,6 +122,97 @@ class SettingsPageController extends _$SettingsPageController {
       ConfigKey.storageDefaultSavePath:
           ConfigDefaults.current.storage.defaultSavePath,
     }, successCode: SettingsNoticeCode.defaultSavePathRestored);
+  }
+
+  Future<void> reloadPersistedTrees() async {
+    final dependencies = ref.read(settingsPageDependenciesProvider);
+    final port = dependencies.androidSafTreePort;
+    if (!dependencies.capability.androidSafTreeAccess || port == null) return;
+    final generation = _treeLoadEpoch.next();
+    _isLoadingTrees = true;
+    _hasTreesError = false;
+    _refreshPermissionState();
+    try {
+      final trees = await port.listPersistedTrees();
+      if (!ref.mounted || !_treeLoadEpoch.isCurrent(generation)) return;
+      _persistedTrees = List.unmodifiable(trees);
+    } catch (error, stackTrace) {
+      if (!ref.mounted || !_treeLoadEpoch.isCurrent(generation)) return;
+      _hasTreesError = true;
+      _logFailure(
+        action: 'listPersistedTrees',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } finally {
+      if (ref.mounted && _treeLoadEpoch.isCurrent(generation)) {
+        _isLoadingTrees = false;
+        _refreshPermissionState();
+      }
+    }
+  }
+
+  Future<void> releaseTreePermission(String uri) async {
+    if (_releasingTreeUri != null) return;
+    final dependencies = ref.read(settingsPageDependenciesProvider);
+    final port = dependencies.androidSafTreePort;
+    final operations = dependencies.androidSafTreeOperations;
+    if (!dependencies.capability.androidSafTreeAccess ||
+        port == null ||
+        operations == null) {
+      return;
+    }
+    _releasingTreeUri = uri;
+    _refreshPermissionState();
+    try {
+      try {
+        await operations.revoke(
+          treeUri: uri,
+          release: () => port.releaseTreePermission(uri),
+        );
+      } catch (error, stackTrace) {
+        if (!ref.mounted) return;
+        _logFailure(
+          action: 'releaseTreePermission',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        setNotice(SettingsNoticeCode.safPermissionReleaseFailed);
+        return;
+      }
+      if (!ref.mounted) return;
+      // 授权列表来自系统；配置只清理确实指向本根的失效引用，不猜替代目录。
+      final configured = ref
+          .read(settingsPageDependenciesProvider)
+          .config
+          .storage
+          .defaultSavePath
+          .trim();
+      if (configured.startsWith('content://') &&
+          AndroidSafTreeOperations.treeKey(configured) ==
+              AndroidSafTreeOperations.treeKey(uri)) {
+        await _updateConfig({
+          ConfigKey.storageDefaultSavePath: '',
+        }, successCode: SettingsNoticeCode.safPermissionReleased);
+      } else {
+        setNotice(SettingsNoticeCode.safPermissionReleased);
+      }
+      if (ref.mounted) await reloadPersistedTrees();
+    } finally {
+      if (ref.mounted) {
+        _releasingTreeUri = null;
+        _refreshPermissionState();
+      }
+    }
+  }
+
+  void _refreshPermissionState() {
+    final dependencies = ref.read(settingsPageDependenciesProvider);
+    final config = switch (state.view) {
+      AsyncSuccess<SettingsPagePayload>(:final data) => data.config,
+      _ => dependencies.config,
+    };
+    state = _compose(config, dependencies.capability);
   }
 
   Future<void> updateLyricsFileNameFormat(String value) {
@@ -358,6 +484,14 @@ class SettingsPageController extends _$SettingsPageController {
     state = _compose(dependencies.config, dependencies.capability);
   }
 
+  Future<void> _queueSaveRootOperation(Future<void> Function() operation) {
+    // macOS picker 返回的 bookmark 在配置落盘前是暂存态；把选目录与提交放在同一串行链，
+    // 避免下一次选择替换旧暂存授权后，迟到的写入又把路径切回旧目录。
+    final Future<void> queued = _saveRootOperationTail.then((_) => operation());
+    _saveRootOperationTail = queued.catchError((Object _) {});
+    return queued;
+  }
+
   PageViewState<SettingsPagePayload> _compose(
     AppConfig config,
     AppCapability capability,
@@ -371,6 +505,16 @@ class SettingsPageController extends _$SettingsPageController {
           visibleTranslateFields: _visibleTranslateFields(
             config.translate.source,
           ),
+          showSafPermissions:
+              capability.androidSafTreeAccess &&
+              ref.read(settingsPageDependenciesProvider).androidSafTreePort !=
+                  null,
+          persistedTrees: _persistedTrees,
+          isLoadingTrees: _isLoadingTrees,
+          hasTreesError: _hasTreesError,
+          releasingTreeUri: _releasingTreeUri,
+          defaultSaveRootAuthorizationRequired:
+              _defaultSaveRootAuthorizationRequired,
         ),
       ),
       action: _action,
@@ -381,43 +525,117 @@ class SettingsPageController extends _$SettingsPageController {
   Future<void> _updateConfig(
     Map<String, Object?> patch, {
     required SettingsNoticeCode successCode,
+    bool saveRootOperationAlreadyQueued = false,
   }) async {
+    if (patch.containsKey(ConfigKey.storageDefaultSavePath) &&
+        !saveRootOperationAlreadyQueued) {
+      return _queueSaveRootOperation(
+        () => _updateConfig(
+          patch,
+          successCode: successCode,
+          saveRootOperationAlreadyQueued: true,
+        ),
+      );
+    }
     final int generation = _configWriteEpoch.next();
     final SettingsPageDependencies dependencies = ref.read(
       settingsPageDependenciesProvider,
     );
     final AppConfig current = dependencies.config;
     final AppCapability capability = dependencies.capability;
-    state = PageViewState<SettingsPagePayload>(
-      view: AsyncSuccess<SettingsPagePayload>(
-        data: SettingsPagePayload(
-          config: current,
-          activeSection: _activeSection,
-          showDesktopSections: _showDesktopSections(capability),
-          visibleTranslateFields: _visibleTranslateFields(
-            current.translate.source,
-          ),
-        ),
-      ),
-      action: const PageActionState(phase: PageActionPhase.running),
-      lastUpdatedAt: DateTime.now(),
-    );
+    state = _compose(
+      current,
+      capability,
+    ).copyWith(action: const PageActionState(phase: PageActionPhase.running));
 
     // 设置页可能连续提交多个字段，例如失焦保存、滑块结束、快速切换开关。
     // 串行写入能保证同一字段的最后一次操作最终落在后面；generation 则避免旧请求完成后覆盖新请求的页面提示。
     final Future<void> write = _configWriteTail.then((_) async {
       try {
+        final AppConfig previousConfig = _lastCommittedConfig ?? current;
         final AppConfig next = await ref
             .read(settingsPageDependenciesProvider)
             .updateConfig(patch);
+        var committedConfig = next;
+        if (patch.containsKey(ConfigKey.storageDefaultSavePath)) {
+          final SettingsPageDependencies latestDependencies = ref.read(
+            settingsPageDependenciesProvider,
+          );
+          var accessGranted = false;
+          try {
+            accessGranted = await latestDependencies.activateSaveRootAccess(
+              next.storage.defaultSavePath,
+            );
+          } on Object catch (error, stackTrace) {
+            _logFailure(
+              action: 'activateSaveRootAccess',
+              error: error,
+              stackTrace: stackTrace,
+            );
+          }
+          if (!accessGranted) {
+            _defaultSaveRootAuthorizationRequired = true;
+            try {
+              await latestDependencies.cancelPreparedSaveRootAccess();
+            } on Object catch (error, stackTrace) {
+              _logFailure(
+                action: 'cancelPreparedSaveRootAccess',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }
+            try {
+              committedConfig = await latestDependencies
+                  .updateConfig(<String, Object?>{
+                    ConfigKey.storageDefaultSavePath:
+                        previousConfig.storage.defaultSavePath,
+                  });
+            } on Object catch (error, stackTrace) {
+              // 授权提交失败后回滚路径；若回滚写入也失败，页面保留仓储返回的最新配置并显示授权提示。
+              _logFailure(
+                action: 'rollbackDefaultSavePath',
+                error: error,
+                stackTrace: stackTrace,
+                fields: <String, Object?>{
+                  'patchKeys': <String>[ConfigKey.storageDefaultSavePath],
+                },
+              );
+            }
+            if (!_configWriteEpoch.isCurrent(generation)) {
+              return;
+            }
+            _action = PageActionState(
+              message:
+                  SettingsNoticeCode.defaultSaveRootAuthorizationFailed.name,
+            );
+            _lastCommittedConfig = committedConfig;
+            state = _compose(committedConfig, capability);
+            return;
+          }
+          _defaultSaveRootAuthorizationRequired = false;
+        }
+        _lastCommittedConfig = committedConfig;
         if (!_configWriteEpoch.isCurrent(generation)) {
           return;
         }
         _action = PageActionState(message: successCode.name);
-        state = _compose(next, capability);
+        state = _compose(committedConfig, capability);
       } catch (error, stackTrace) {
         if (!_configWriteEpoch.isCurrent(generation)) {
           return;
+        }
+        if (patch.containsKey(ConfigKey.storageDefaultSavePath)) {
+          try {
+            await ref
+                .read(settingsPageDependenciesProvider)
+                .cancelPreparedSaveRootAccess();
+          } on Object catch (cancelError, cancelStackTrace) {
+            _logFailure(
+              action: 'cancelPreparedSaveRootAccess',
+              error: cancelError,
+              stackTrace: cancelStackTrace,
+            );
+          }
         }
         _logFailure(
           action: 'updateConfig',

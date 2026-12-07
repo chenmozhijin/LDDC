@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/config/config.dart';
 import '../../../../core/i18n/l10n/app_localizations.dart';
@@ -324,8 +324,14 @@ String settingsTranslateTargetLabel(
   return descriptorLabel(settingsTranslateTargetDescriptors(l10n), value);
 }
 
-String settingsOpenAiProfileLabel(OpenAiProfile value) {
-  return OpenAiProfileSpec.of(value).label;
+String settingsOpenAiProfileLabel(OpenAiProfile value, AppLocalizations l10n) {
+  return switch (value) {
+    OpenAiProfile.custom => l10n.commonCustom,
+    OpenAiProfile.openRouter => 'OpenRouter',
+    OpenAiProfile.siliconFlow => 'SiliconFlow',
+    OpenAiProfile.deepSeek => 'DeepSeek',
+    OpenAiProfile.kimi => 'Kimi',
+  };
 }
 
 String settingsAppLanguageLabel(AppLanguage value, AppLocalizations l10n) {

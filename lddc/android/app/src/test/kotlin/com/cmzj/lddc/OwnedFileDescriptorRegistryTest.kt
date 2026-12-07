@@ -37,6 +37,9 @@ class OwnedFileDescriptorRegistryTest {
         assertEquals(listOf(3, 4), attempted)
         assertEquals(0, registry.count())
         assertFalse(registry.close(3))
+        assertTrue(registry.isTerminated())
+        assertFalse(registry.register(5))
+        assertEquals(0, registry.closeAll())
     }
 
     @Test

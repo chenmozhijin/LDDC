@@ -28,18 +28,43 @@ class DesktopPanelHostBridgeController
   bool _disposed = false;
   Future<void>? _disposeFuture;
 
-  Future<void> dispose() => _disposeFuture ??= _dispose();
+  Future<void> dispose() {
+    final Future<void>? activeDispose = _disposeFuture;
+    if (activeDispose != null) {
+      return activeDispose;
+    }
+    late final Future<void> disposeFuture;
+    disposeFuture = _dispose().whenComplete(() {
+      if (identical(_disposeFuture, disposeFuture)) {
+        _disposeFuture = null;
+      }
+    });
+    _disposeFuture = disposeFuture;
+    return disposeFuture;
+  }
 
   Future<void> _dispose() async {
     _disposed = true;
     final List<_PanelBinding> bindings = _bindings.values.toList(
       growable: false,
     );
-    _bindings.clear();
-    await Future.wait(<Future<void>>[
+    Object? failure;
+    StackTrace? failureStack;
+    await Future.wait<void>(<Future<void>>[
       for (final _PanelBinding binding in bindings)
-        _destroyBinding(binding, unregister: false),
+        _destroyBinding(binding, unregister: false).then<void>(
+          (_) {
+            _bindings.remove((binding.instanceId, binding.panelId));
+          },
+          onError: (Object error, StackTrace stack) {
+            failure ??= error;
+            failureStack ??= stack;
+          },
+        ),
     ]);
+    if (failure != null) {
+      Error.throwWithStackTrace(failure!, failureStack!);
+    }
   }
 
   Future<void> createPanel({
@@ -47,7 +72,7 @@ class DesktopPanelHostBridgeController
     required int panelId,
     required int hostWindowId,
   }) async {
-    if (_disposed) {
+    if (_disposed || _coordinator.isInstanceBeingRemoved(instanceId)) {
       return;
     }
     final DesktopSessionState? session = _coordinator.sessionFor(instanceId);
@@ -59,6 +84,9 @@ class DesktopPanelHostBridgeController
     if (previous != null && previous.hostWindowId != hostWindowId) {
       _bindings.remove(key);
       await _destroyBinding(previous, unregister: false);
+      if (_disposed || _coordinator.isInstanceBeingRemoved(instanceId)) {
+        return;
+      }
     }
     final _PanelBinding binding = _bindings.putIfAbsent(
       key,
@@ -81,7 +109,7 @@ class DesktopPanelHostBridgeController
     required int panelId,
     required PanelSurfaceUpdate update,
   }) async {
-    if (_disposed) {
+    if (_disposed || _coordinator.isInstanceBeingRemoved(instanceId)) {
       return;
     }
     final (int, int) key = (instanceId, panelId);
@@ -241,54 +269,60 @@ class DesktopPanelHostBridgeController
     required int instanceId,
     required int panelId,
   }) async {
-    if (_disposed) {
-      return;
-    }
-    final _PanelBinding? binding = _bindings.remove((instanceId, panelId));
+    final (int, int) key = (instanceId, panelId);
+    final _PanelBinding? binding = _bindings[key];
     _coordinator.unregisterPanelHost(instanceId: instanceId, panelId: panelId);
     if (binding == null) {
       await _panelHost.destroyPanel(instanceId: instanceId, panelId: panelId);
       return;
     }
     await _destroyBinding(binding, unregister: false);
+    _bindings.remove(key);
   }
 
   Future<void> _destroyBinding(
     _PanelBinding binding, {
     required bool unregister,
   }) async {
-    if (binding.destroyed) {
+    if (binding.destroyed && !binding.destroyFailed) {
       return;
     }
-    binding.destroyed = true;
-    if (unregister) {
-      _coordinator.unregisterPanelHost(
+    if (!binding.destroyed) {
+      binding.destroyed = true;
+      if (unregister) {
+        _coordinator.unregisterPanelHost(
+          instanceId: binding.instanceId,
+          panelId: binding.panelId,
+        );
+      }
+      final Future<void>? creation = binding.creation;
+      try {
+        if (creation != null) {
+          await creation;
+        }
+        final Future<void>? surfaceTask = binding.surfaceTask;
+        if (surfaceTask != null) {
+          await surfaceTask;
+        }
+      } on Object catch (error, stackTrace) {
+        // 创建或 resize 的意外失败不能阻止最终原生销毁。
+        _panelHostBridgeLogger.error(
+          'panel pending task failed during destroy'
+          ' instance=${binding.instanceId} panel=${binding.panelId}'
+          ' error=$error stack=$stackTrace',
+        );
+      }
+    }
+    try {
+      await _panelHost.destroyPanel(
         instanceId: binding.instanceId,
         panelId: binding.panelId,
       );
+      binding.destroyFailed = false;
+    } on Object {
+      binding.destroyFailed = true;
+      rethrow;
     }
-    final Future<void>? creation = binding.creation;
-    try {
-      if (creation != null) {
-        await creation;
-      }
-      final Future<void>? surfaceTask = binding.surfaceTask;
-      if (surfaceTask != null) {
-        await surfaceTask;
-      }
-    } on Object catch (error, stackTrace) {
-      // 创建或 resize 的意外失败不能阻止最终原生销毁；否则 binding 虽已
-      // 从 Map 移除，窗口句柄却仍可能留在 Windows 宿主中。
-      _panelHostBridgeLogger.error(
-        'panel pending task failed during destroy'
-        ' instance=${binding.instanceId} panel=${binding.panelId}'
-        ' error=$error stack=$stackTrace',
-      );
-    }
-    await _panelHost.destroyPanel(
-      instanceId: binding.instanceId,
-      panelId: binding.panelId,
-    );
   }
 
   @override
@@ -305,9 +339,17 @@ class DesktopPanelHostBridgeController
         ids.add(panelId);
       }
     }
+    Object? failure;
+    StackTrace? failureStack;
     for (final int panelId in ids) {
-      await destroyPanel(instanceId: instanceId, panelId: panelId);
+      try {
+        await destroyPanel(instanceId: instanceId, panelId: panelId);
+      } catch (error, stack) {
+        failure ??= error;
+        failureStack ??= stack;
+      }
     }
+    if (failure != null) Error.throwWithStackTrace(failure, failureStack!);
   }
 }
 
@@ -330,4 +372,5 @@ class _PanelBinding {
   String? lastFailure;
   bool created = false;
   bool destroyed = false;
+  bool destroyFailed = false;
 }

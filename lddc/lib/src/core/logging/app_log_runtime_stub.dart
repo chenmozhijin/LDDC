@@ -20,12 +20,6 @@ abstract final class AppLogRuntime {
 
   static void updateLevel(AppLogLevel level) {}
 
-  static void updateContext({
-    required String role,
-    int? instanceId,
-    int? panelId,
-  }) {}
-
   static void log({
     required String scope,
     required AppLogLevel level,

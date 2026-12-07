@@ -671,7 +671,8 @@ void main() {
       final _FakeGateway gateway = _FakeGateway();
       final AutoFetchUseCase useCase = AutoFetchUseCase(gateway: gateway);
       final Completer<Lyrics> firstLyrics = Completer<Lyrics>();
-      bool cancelled = false;
+      final cancellationToken = RequestCancellationToken();
+      addTearDown(cancellationToken.dispose);
       const SongInfo localInfo = SongInfo(
         source: Source.local,
         title: 'Cancel',
@@ -699,14 +700,19 @@ void main() {
         AutoFetchRequest(
           info: localInfo,
           sources: const <Source>[Source.qm],
-          shouldCancel: () => cancelled,
+          cancellationToken: cancellationToken,
         ),
       );
       expect(await gateway.firstLyricsCall.future, 'first');
-      cancelled = true;
+      final observed = expectLater(
+        future,
+        throwsA(isA<AutoFetchCancelledException>()),
+      );
+      cancellationToken.cancel();
+      await observed;
       firstLyrics.complete(_buildLyrics(first));
 
-      await expectLater(future, throwsA(isA<AutoFetchCancelledException>()));
+      await pumpEventQueue();
       expect(gateway.lyricsCalls, <String>['first']);
     });
 

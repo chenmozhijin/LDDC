@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/config/config.dart';
 import '../../core/i18n/i18n.dart';
@@ -58,26 +58,60 @@ class LddcLightweightDesktopSubWindowApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     AppLogRuntime.updateLevel(config.app.logLevel);
-    final Locale? locale = config.app.language.explicitLocale;
-    final ThemeMode themeMode = switch (config.app.colorScheme) {
-      AppColorScheme.light => ThemeMode.light,
-      AppColorScheme.dark => ThemeMode.dark,
-      AppColorScheme.auto => ThemeMode.system,
-    };
-    return LddcMaterialApp(
-      locale: locale,
-      themeMode: themeMode,
-      lightTheme: AppThemeFactory.build(
-        config: config,
-        brightness: Brightness.light,
-      ),
-      darkTheme: AppThemeFactory.build(
-        config: config,
-        brightness: Brightness.dark,
-      ),
-      home: _LddcDesktopWindowShellPage(launch: windowLaunch),
+    return ValueListenableBuilder<DesktopWindowAppConfiguration?>(
+      valueListenable:
+          DesktopWindowAppConfigurationRuntime.instance.configuration,
+      builder:
+          (BuildContext context, DesktopWindowAppConfiguration? latest, _) {
+            final Locale? locale = latest == null
+                ? config.app.language.explicitLocale
+                : _localeFromTag(latest.localeTag);
+            final ThemeMode themeMode = latest == null
+                ? _themeModeFromConfig(config.app.colorScheme)
+                : _themeModeFromValue(latest.themeMode);
+            return LddcMaterialApp(
+              locale: locale,
+              themeMode: themeMode,
+              lightTheme: AppThemeFactory.build(
+                config: config,
+                brightness: Brightness.light,
+              ),
+              darkTheme: AppThemeFactory.build(
+                config: config,
+                brightness: Brightness.dark,
+              ),
+              home: _LddcDesktopWindowShellPage(launch: windowLaunch),
+            );
+          },
     );
   }
+}
+
+ThemeMode _themeModeFromConfig(AppColorScheme colorScheme) {
+  return switch (colorScheme) {
+    AppColorScheme.light => ThemeMode.light,
+    AppColorScheme.dark => ThemeMode.dark,
+    AppColorScheme.auto => ThemeMode.system,
+  };
+}
+
+ThemeMode _themeModeFromValue(String value) {
+  return switch (value) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
+}
+
+Locale? _localeFromTag(String? tag) {
+  if (tag == null || tag.isEmpty) {
+    return null;
+  }
+  final List<String> parts = tag.split('-');
+  return Locale.fromSubtags(
+    languageCode: parts.first,
+    scriptCode: parts.length > 1 ? parts[1] : null,
+  );
 }
 
 /// 把 LDDC 的本地化和文件日志装配到通用桌面歌词窗口壳。

@@ -264,7 +264,10 @@ void main() {
 
     test('loader 成功但缓存写入 busy 时会返回结果并标记未命中', () async {
       final _ThrowingCacheStore store = _ThrowingCacheStore(
-        setError: StateError('database is locked'),
+        setError: SqliteException(
+          extendedResultCode: 5,
+          message: 'database is busy',
+        ),
       );
       final CacheFacade facade = CacheFacade(store: store, memoryCapacity: 8);
 

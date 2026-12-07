@@ -512,22 +512,18 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   final Map<String, Uint8List> bytesByUri;
 
   @override
-  Future<AndroidSafTreePage> listChildrenPage({
+  Stream<List<AndroidSafTreeEntry>> listChildren({
     required String uri,
-    required int offset,
-    required int limit,
-  }) async {
+    int chunkSize = 128,
+  }) async* {
     final List<AndroidSafTreeEntry> entries =
         childrenByUri[uri] ?? const <AndroidSafTreeEntry>[];
-    final int end = offset + limit < entries.length
-        ? offset + limit
-        : entries.length;
-    return AndroidSafTreePage(
-      entries: offset >= entries.length
-          ? const <AndroidSafTreeEntry>[]
-          : entries.sublist(offset, end),
-      nextOffset: end < entries.length ? end : null,
-    );
+    for (int offset = 0; offset < entries.length; offset += chunkSize) {
+      yield entries.sublist(
+        offset,
+        (offset + chunkSize).clamp(0, entries.length),
+      );
+    }
   }
 
   @override
@@ -539,6 +535,9 @@ class _FakeAndroidSafTreePort implements AndroidSafTreePort {
   Future<AndroidSafTreeToken> pickTree({String? initialUri}) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<void> releaseTreePermission(String uri) async {}
 
   @override
   Future<void> persistTreePermission(String uri) async {}

@@ -185,6 +185,20 @@ final Provider<AndroidSafTreePort> androidSafTreePortProvider =
       return const AndroidSafTreeAdapter();
     });
 
+/// 所有页面共享授权使用登记，设置页撤权才能等到其他 Scope 的作业清理。
+final androidSafTreeOperationsProvider = Provider<AndroidSafTreeOperations>((
+  ref,
+) {
+  final operations = AndroidSafTreeOperations();
+  ref.onDispose(() {
+    AsyncDisposalTracker.track(
+      operations.close(),
+      owner: 'android-saf-tree-operations',
+    );
+  });
+  return operations;
+});
+
 final Provider<AndroidSafFdPort> androidSafFdPortProvider =
     Provider<AndroidSafFdPort>((Ref ref) {
       return const AndroidSafFdAdapter();

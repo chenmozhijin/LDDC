@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     hide AsyncError, AsyncLoading;
 
@@ -13,13 +14,15 @@ import 'widgets/settings_data_helpers.dart';
 import 'widgets/settings_page_state_helpers.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({this.isActive = true, super.key});
+  final bool isActive;
 
   @override
   ConsumerState<SettingsPage> createState() => SettingsPageState();
 }
 
-class SettingsPageState extends ConsumerState<SettingsPage> {
+class SettingsPageState extends ConsumerState<SettingsPage>
+    with WidgetsBindingObserver {
   static const double compactBreakpoint = 600;
   static const double _anchorLayoutBreakpoint = 900;
   static const double anchorBarExtent = 64;
@@ -40,10 +43,36 @@ class SettingsPageState extends ConsumerState<SettingsPage> {
   void initState() {
     super.initState();
     settingsScrollController.addListener(handleScroll);
+    WidgetsBinding.instance.addObserver(this);
+    _schedulePermissionsRefresh();
+  }
+
+  void _schedulePermissionsRefresh() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.isActive) {
+        unawaited(
+          ref
+              .read(settingsPageControllerProvider.notifier)
+              .reloadPersistedTrees(),
+        );
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _schedulePermissionsRefresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _schedulePermissionsRefresh();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     settingsScrollController.removeListener(handleScroll);
     settingsScrollController.dispose();
     super.dispose();

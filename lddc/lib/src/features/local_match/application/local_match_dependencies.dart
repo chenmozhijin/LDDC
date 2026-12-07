@@ -9,14 +9,8 @@ import 'local_match_input_picker.dart';
 
 /// Android 歌词保存实现工厂。
 ///
-/// 保存目标由实现决定（端口契约），因此这里把"歌曲树 + 保存根树 + 保存模式"一并注入：
-/// song 只用歌曲树，mirror/specify 使用保存根树。
-typedef AndroidLyricsPersistenceFactory =
-    LyricsSavePersistencePort Function(
-      AndroidSafTreeToken songTree,
-      AndroidSafTreeToken? saveTree,
-      LocalMatchSaveMode saveMode,
-    );
+/// 目录和模式由规划器解析，工厂只提供平台执行能力。
+typedef AndroidLyricsPersistenceFactory = LyricsSavePersistencePort Function();
 
 typedef OpenLocalMatchSongInSearch =
     Future<void> Function(SongInfo songInfo, List<Source> preferredSources);
@@ -36,6 +30,7 @@ class LocalMatchDependencies {
     required this.androidBatchUseCase,
     required this.localMatchUseCase,
     required this.androidTreePort,
+    required this.androidSafTreeOperations,
     required this.androidFdPort,
     required this.androidContentPort,
     required this.pathOpener,
@@ -53,6 +48,7 @@ class LocalMatchDependencies {
   final AndroidSafLocalMatchBatchUseCase androidBatchUseCase;
   final LocalMatchUseCase localMatchUseCase;
   final AndroidSafTreePort androidTreePort;
+  final AndroidSafTreeOperations androidSafTreeOperations;
   final AndroidSafFdPort androidFdPort;
   final AndroidSafContentPort androidContentPort;
   final AppPathOpener pathOpener;
