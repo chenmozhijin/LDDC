@@ -43,7 +43,14 @@ run_phase android-platform 35m pwsh -NoProfile -File \
   tool/test/run_real_integration.ps1 -Profile platform \
   -Device emulator-5554 -Platform android \
   -StartupTimeoutSeconds 180 || status=1
-run_phase android-uiautomator 30m pwsh -NoProfile -File \
-  tool/test/run_android_platform_tests.ps1 -Device emulator-5554 || status=1
+# 先构建一次测试 APK 和正式入口的 Debug APK，避免首个原生用例的计时
+# 被 Flutter、Kotlin 和 native assets 的冷编译耗尽。
+if run_phase android-instrumentation-build 15m bash -lc \
+  'cd lddc/android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest'; then
+  run_phase android-uiautomator 30m pwsh -NoProfile -File \
+    tool/test/run_android_platform_tests.ps1 -Device emulator-5554 || status=1
+else
+  status=1
+fi
 jq -s '.' "$phase_events" >"$report_root/android-phases.json"
 exit "$status"
