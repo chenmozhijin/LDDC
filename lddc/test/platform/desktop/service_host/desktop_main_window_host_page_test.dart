@@ -1,6 +1,7 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -32,7 +33,7 @@ import 'package:window_manager/window_manager.dart'
 import '../../../support/desktop_service_test_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final _ExitRecordingTestBinding binding = _ExitRecordingTestBinding();
 
   group('DesktopMainWindowHostPage', () {
     tearDown(() async {
@@ -119,6 +120,48 @@ void main() {
       expect(trayFactory.createdPorts, hasLength(1));
       expect(trayFactory.lastPort.initializeCalls, 1);
       expect(trayFactory.lastPort.disposeCalls, 1);
+    });
+
+    testWidgets('macOS 最后一个实例退出时，先释放 IPC 再请求系统结束进程', (
+      WidgetTester tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final List<String> calls = _bindFakeWindow().calls;
+      final DesktopExitGuardController exitGuard = DesktopExitGuardController();
+      final DesktopServiceCoordinator coordinator = _buildCoordinator(
+        exitGuard: exitGuard,
+      );
+      coordinator.upsertSession(_session(instanceId: 2));
+      final _FakeBootstrap bootstrap = _FakeBootstrap(shouldStartHidden: true);
+      final _FakeTrayPortFactory trayFactory = _FakeTrayPortFactory();
+      final List<AppExitType> exitRequests = <AppExitType>[];
+      binding.recordExitRequest = (AppExitType type) {
+        expect(bootstrap.disposeCalls, 1);
+        exitRequests.add(type);
+      };
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        binding.recordExitRequest = null;
+      });
+      addTearDown(coordinator.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            desktopExitGuardProvider.overrideWithValue(exitGuard),
+            desktopServiceCoordinatorProvider.overrideWithValue(coordinator),
+            desktopServiceBootstrapProvider.overrideWithValue(bootstrap),
+            desktopTrayPortFactoryProvider.overrideWithValue(trayFactory.call),
+          ],
+          child: _localizedHostApp(),
+        ),
+      );
+      await tester.pump();
+      await coordinator.removeSession(2);
+      await tester.pump();
+
+      expect(exitRequests, <AppExitType>[AppExitType.required]);
+      expect(calls, isNot(contains('close')));
     });
 
     testWidgets('最后一个实例退出时会等待浮窗销毁完成后再关闭主窗口', (WidgetTester tester) async {
@@ -551,6 +594,24 @@ class _FakeMainWindow implements Window {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ExitRecordingTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  void Function(AppExitType)? recordExitRequest;
+
+  @override
+  Future<AppExitResponse> exitApplication(
+    AppExitType exitType, [
+    int exitCode = 0,
+  ]) async {
+    final void Function(AppExitType)? record = recordExitRequest;
+    if (record == null) {
+      return super.exitApplication(exitType, exitCode);
+    }
+    // 截获本用例的退出请求，避免测试进程退出。
+    record(exitType);
+    return AppExitResponse.exit;
+  }
 }
 
 class _FakeBootstrap extends DesktopServiceBootstrap {
