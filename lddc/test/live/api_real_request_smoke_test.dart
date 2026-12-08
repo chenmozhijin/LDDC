@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import '../support/internal_runtime_test_api.dart';
 
 import 'live_api_cases.dart';
@@ -215,7 +216,8 @@ Future<void> _runSearchPaginationFlow({
       if (page1Range == null || page2Range == null) {
         throw const _LiveEmptyResultException('连续分页缺少来源范围');
       }
-      if (page1Range.start != 0 || page2Range.start != 20) {
+      // 各来源的每页条数不同，第二页应紧接第一页的最后一个位置。
+      if (page1Range.start != 0 || page2Range.start != page1Range.end + 1) {
         throw _LiveEmptyResultException(
           '连续分页范围错误: ${page1Range.toList()} / ${page2Range.toList()}',
         );
@@ -556,9 +558,8 @@ Future<void> _runAlbumFlow({
     return;
   }
 
-  final SongListInfo firstAlbum = _collectSongLists(
-    searchAlbumResult.value!,
-  ).first;
+  final SongListInfo firstAlbum = _collectSongLists(searchAlbumResult.value!)
+      .first;
   final _StepRunResult<APIResultList<SongInfo>> albumSongsResult =
       await _runStep<APIResultList<SongInfo>>(
         steps: steps,

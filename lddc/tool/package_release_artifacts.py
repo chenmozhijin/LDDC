@@ -282,7 +282,8 @@ def package_linux_deb(bundle_dir: Path, arch: str, out_dir: Path) -> Path:
     Python 版把 standalone 目录装到 /usr/lib/LDDC 并建 /usr/bin/LDDC 符号链接，
     control 与 .desktop 字段保持同形，因此老用户的安装/升级路径不变。
     """
-    bundle = _require_dir(bundle_dir, "Linux bundle 目录")
+    # dpkg-shlibdeps 在临时目录中运行，需要从外部解析 bundle 中的 ELF 路径。
+    bundle = _require_dir(bundle_dir, "Linux bundle 目录").resolve()
     _require_file(bundle / "lddc", "Linux 可执行文件")
 
     metadata = _metadata()

@@ -129,7 +129,11 @@ final class LyricsDecryptor {
       for (int index = 0; index < encryptedData.length; index += 1) {
         xored[index] = encryptedData[index] ^ _krcKey[index % _krcKey.length];
       }
-      final List<int> uncompressed = const ZLibDecoder().decodeBytes(xored);
+      // archive 默认会把解压错误吞成空字节，显式抛出以保留原始异常。
+      final List<int> uncompressed = const ZLibDecoder().decodeBytes(
+        xored,
+        throwOnError: true,
+      );
       return utf8.decode(uncompressed);
     } catch (error, stackTrace) {
       throw LddcLyricsDecryptException(
@@ -221,6 +225,7 @@ final class LyricsDecryptor {
       try {
         final List<int> uncompressed = decoder.decodeBytes(
           Uint8List.sublistView(payload, 0, end),
+          throwOnError: true,
         );
         return utf8.decode(uncompressed);
       } catch (error, stackTrace) {

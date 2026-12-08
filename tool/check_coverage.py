@@ -395,8 +395,11 @@ def main() -> int:
                         continue
                     item = coverage.get(source_path)
                     if item is None:
+                        # 平台条件实现可能不会加载到本次运行的 VM。
+                        if source_path.endswith(("_web.dart", "_stub.dart")):
+                            continue
                         source_file = Path(source_path)
-                        # 常量和纯类型声明没有 VM 计数。平台条件实现仍按实际函数体判断。
+                        # 常量和纯类型声明没有 VM 计数。
                         if any(looks_executable(content) for content in lines.values()) and (
                             not source_file.is_file() or source_has_executable_code(source_file)
                         ):
