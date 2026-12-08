@@ -17,6 +17,8 @@ final class RunnerTests: XCTestCase {
     var closeCalls: [Int32] = []
     let registry = IOSOpenedAudioFileRegistry { fileDescriptor in
       closeCalls.append(fileDescriptor)
+      // 与 Darwin.close 一致，测试替身返回 0 表示关闭成功。
+      return 0
     }
     registry.close(fileDescriptor: Int32.max)
     XCTAssertTrue(closeCalls.isEmpty)

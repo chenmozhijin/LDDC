@@ -1,8 +1,10 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:ui' show AppExitType;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/legacy.dart';
@@ -311,10 +313,13 @@ class _DesktopMainWindowHostPageState
       _mainWindowLogger.info(
         'forceCloseApplication setPreventClose(false) done',
       );
-      // macOS 需要允许隐藏主窗口长期承载桌面歌词服务，因此 AppDelegate 不再依赖
-      // “最后窗口关闭后自动退出”。bootstrap.dispose() 会幂等撤销 endpoint、关闭
-      // singleton 控制端并释放锁；完成后再显式销毁应用，避免新客户端连接退出中的服务。
       await _bootstrap?.dispose();
+      // macOS 隐藏服务关闭窗口后仍会存活。撤销 IPC 后请 AppKit 结束进程，
+      // 这样也会执行原生 applicationWillTerminate 清理。
+      if (defaultTargetPlatform == TargetPlatform.macOS) {
+        await ServicesBinding.instance.exitApplication(AppExitType.required);
+        return;
+      }
       await windowManager.destroy();
       _lifecycleRegistry.markClosed(
         lifecycleRef,

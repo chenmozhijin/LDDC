@@ -27,9 +27,8 @@ Remove-Item -LiteralPath $traceFullPath -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $crashTraceFullPath -Force -ErrorAction SilentlyContinue
 
 if (-not $SkipBuild) {
-  # Flutter 3.47 已包含 Windows empty-frame resize 的上游修复，因此这里固定使用
-  # 当前 channel 下载的标准 engine。禁止传入 --local-engine，避免 smoke 结果再次依赖
-  # 开发机上的本地 engine 产物。执行后仍需重建 main.dart，避免测试入口进入交付包。
+  # Flutter 3.50.2 多窗口验证需使用 ANGLE 88080 补丁引擎。用带补丁的
+  # Release 方式预构建本入口后传 -SkipBuild，避免 Flutter 覆盖补丁 DLL。
   $buildMode = "--$($Configuration.ToLowerInvariant())"
   flutter build windows $buildMode --no-pub `
     -t integration_test\standalone\windows_multi_window_smoke_main.dart
