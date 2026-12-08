@@ -3,7 +3,9 @@ import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 import '../../../core/capability/capability.dart';
 import '../../../core/config/config.dart';
+
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import 'settings_page_dependencies.dart';
 import 'settings_page_models.dart';
 
@@ -585,11 +587,12 @@ class SettingsPageController extends _$SettingsPageController {
               );
             }
             try {
-              committedConfig = await latestDependencies
-                  .updateConfig(<String, Object?>{
-                    ConfigKey.storageDefaultSavePath:
-                        previousConfig.storage.defaultSavePath,
-                  });
+              committedConfig = await latestDependencies.updateConfig(
+                <String, Object?>{
+                  ConfigKey.storageDefaultSavePath:
+                      previousConfig.storage.defaultSavePath,
+                },
+              );
             } on Object catch (error, stackTrace) {
               // 授权提交失败后回滚路径；若回滚写入也失败，页面保留仓储返回的最新配置并显示授权提示。
               _logFailure(

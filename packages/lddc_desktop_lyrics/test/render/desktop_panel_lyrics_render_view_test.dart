@@ -36,9 +36,13 @@ void main() {
       );
 
       CharProgress progress() {
-        return _resolvePainter(
-          tester,
-        ).resolveFrame()!.blocks[1].lines['orig']!.first.plan.activeProgress;
+        return _resolvePainter(tester)
+            .resolveFrame()!
+            .blocks[1]
+            .lines['orig']!
+            .first
+            .plan
+            .activeProgress;
       }
 
       expect(progress(), const CharProgress(charIndex: 0, charRatio: 0.25));
@@ -123,9 +127,8 @@ void main() {
 
     testWidgets('已有有效帧后 render plan 短暂为空时继续显示上一帧', (WidgetTester tester) async {
       await _pumpPanel(tester, plan: _buildPlan(activeIndex: 2));
-      final DesktopPanelPainterFrame originalFrame = _resolvePainter(
-        tester,
-      ).resolveFrame()!;
+      final DesktopPanelPainterFrame originalFrame = _resolvePainter(tester)
+          .resolveFrame()!;
 
       await _pumpPanel(tester, plan: null);
 
@@ -148,9 +151,13 @@ void main() {
       await tester.pump();
 
       expect(
-        _resolvePainter(
-          tester,
-        ).resolveFrame()!.blocks[1].lines['orig']!.first.plan.activeProgress,
+        _resolvePainter(tester)
+            .resolveFrame()!
+            .blocks[1]
+            .lines['orig']!
+            .first
+            .plan
+            .activeProgress,
         expected,
       );
     });

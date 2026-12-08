@@ -1,4 +1,5 @@
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../../../core/i18n/l10n/app_localizations.dart';
 
 /// 面向 UI 的错误展示模型。

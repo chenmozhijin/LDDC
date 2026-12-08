@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
 
 import 'desktop_floating_window_shell_page.dart';
@@ -10,11 +11,10 @@ import 'desktop_window_backend.dart';
 import 'desktop_window_launch.dart';
 import 'desktop_window_strings.dart';
 
-typedef DesktopSelectorWindowContentBuilder =
-    Widget Function(
-      BuildContext context,
-      DesktopSelectorWindowContentBuildData data,
-    );
+typedef DesktopSelectorWindowContentBuilder = Widget Function(
+  BuildContext context,
+  DesktopSelectorWindowContentBuildData data,
+);
 
 class DesktopSelectorWindowContentBuildData {
   const DesktopSelectorWindowContentBuildData({

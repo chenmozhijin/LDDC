@@ -525,8 +525,10 @@ class DesktopNoopSelectorWindowHost implements DesktopSelectorWindowHostPort {
   }) async {}
 }
 
-typedef DesktopFloatingWindowIntentHandler =
-    Future<bool> Function(DesktopFloatingWindowIntent intent);
+typedef DesktopFloatingWindowIntentHandler = Future<bool> Function(
+  DesktopFloatingWindowIntent intent,
+);
 
-typedef DesktopSelectorWindowIntentHandler =
-    Future<bool> Function(DesktopSelectorWindowIntent intent);
+typedef DesktopSelectorWindowIntentHandler = Future<bool> Function(
+  DesktopSelectorWindowIntent intent,
+);

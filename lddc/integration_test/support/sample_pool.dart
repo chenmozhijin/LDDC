@@ -1,4 +1,5 @@
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'audio_fixture_factory.dart';
 
 const String kIntegrationDesktopLyricsSongTitle = 'アルカテイル';

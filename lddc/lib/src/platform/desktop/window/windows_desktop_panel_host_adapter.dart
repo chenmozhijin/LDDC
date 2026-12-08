@@ -31,19 +31,21 @@ class WindowsDesktopPanelHostAdapter implements DesktopWindowsPanelShellPort {
   }) async {
     late final Object? payload;
     try {
-      payload = await _channel
-          .invokeMethod<Object?>('createPanel', <String, Object?>{
-            'instanceId': request.instanceId,
-            'panelId': request.panelId,
-            'ownerToken': _ownerToken,
-            'hostWindowId': request.hostWindowId,
-            'channelName': request.channelName,
-            'generation': request.generation,
-            'requestedWidth': request.initialSurface?.width,
-            'requestedHeight': request.initialSurface?.height,
-            'requestedSizeSpace': request.initialSurface?.sizeSpace.name,
-            'requestedVisible': request.initialSurface?.visible,
-          });
+      payload = await _channel.invokeMethod<Object?>(
+        'createPanel',
+        <String, Object?>{
+          'instanceId': request.instanceId,
+          'panelId': request.panelId,
+          'ownerToken': _ownerToken,
+          'hostWindowId': request.hostWindowId,
+          'channelName': request.channelName,
+          'generation': request.generation,
+          'requestedWidth': request.initialSurface?.width,
+          'requestedHeight': request.initialSurface?.height,
+          'requestedSizeSpace': request.initialSurface?.sizeSpace.name,
+          'requestedVisible': request.initialSurface?.visible,
+        },
+      );
     } on PlatformException catch (error) {
       if (error.code == 'surface_unready') {
         throw const DesktopPanelSurfaceUnavailable();
@@ -60,16 +62,18 @@ class WindowsDesktopPanelHostAdapter implements DesktopWindowsPanelShellPort {
     required int panelId,
     required PanelSurfaceUpdate update,
   }) async {
-    final Object? payload = await _channel
-        .invokeMethod<Object?>('updatePanelSurface', <String, Object?>{
-          'instanceId': instanceId,
-          'panelId': panelId,
-          'ownerToken': _ownerToken,
-          'width': update.width,
-          'height': update.height,
-          'sizeSpace': update.sizeSpace.name,
-          'visible': update.visible,
-        });
+    final Object? payload = await _channel.invokeMethod<Object?>(
+      'updatePanelSurface',
+      <String, Object?>{
+        'instanceId': instanceId,
+        'panelId': panelId,
+        'ownerToken': _ownerToken,
+        'width': update.width,
+        'height': update.height,
+        'sizeSpace': update.sizeSpace.name,
+        'visible': update.visible,
+      },
+    );
     return DesktopPanelSurfaceState.fromPayload(payload) ??
         (throw StateError('embedded panel surface 更新未返回 surface state'));
   }

@@ -157,9 +157,9 @@ void main() {
         await reporter.runStep('release_native_automation_client', () async {
           await pumpUntil(
             tester,
-            () => File(
-              p.join(_nativeSyncRoot, 'automation_disposed.ready'),
-            ).existsSync(),
+            () =>
+                File(p.join(_nativeSyncRoot, 'automation_disposed.ready'))
+                    .existsSync(),
             timeout: runtime.defaultStepTimeout,
             reason: '等待 FlaUI 释放 UIA3 automation 客户端',
           );

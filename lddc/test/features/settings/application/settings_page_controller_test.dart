@@ -106,9 +106,8 @@ void main() {
       expect(cancelled, isTrue);
       expect(port.released, isEmpty);
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).releasingTreeUri,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .releasingTreeUri,
         uri,
       );
       work.finish();
@@ -148,9 +147,8 @@ void main() {
       port.load = () async => throw Exception('provider unavailable');
       await controller.reloadPersistedTrees();
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).hasTreesError,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .hasTreesError,
         isTrue,
       );
       port.load = null;
@@ -159,9 +157,8 @@ void main() {
       await controller.releaseTreePermission(uri);
       expect(events, isEmpty);
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).persistedTrees,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .persistedTrees,
         hasLength(1),
       );
       expect(
@@ -172,9 +169,8 @@ void main() {
       await controller.releaseTreePermission(uri);
       expect(events, [uri]);
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).persistedTrees,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .persistedTrees,
         isEmpty,
       );
     });
@@ -207,27 +203,24 @@ void main() {
       addTearDown(container.dispose);
 
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).showDesktopSections,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .showDesktopSections,
         isFalse,
       );
       container
           .read(settingsPageControllerProvider.notifier)
           .setActiveSection(SettingsSection.desktopLyrics);
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).activeSection,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .activeSection,
         SettingsSection.desktopLyrics,
       );
 
       // 重建成状态（等价于依赖/能力变化）时必须回退，否则锚点会指向隐藏分区。
       container.invalidate(settingsPageControllerProvider);
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).activeSection,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .activeSection,
         SettingsSection.save,
       );
     });
@@ -502,9 +495,10 @@ void main() {
         SettingsNoticeCode.defaultSaveRootAuthorizationFailed.name,
       );
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).config.storage.defaultSavePath,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .config
+            .storage
+            .defaultSavePath,
         ConfigDefaults.current.storage.defaultSavePath,
       );
       expect(repository.updateCount, 0);
@@ -775,9 +769,8 @@ void main() {
       );
 
       expect(
-        _payloadOf(
-          container.read(settingsPageControllerProvider),
-        ).defaultSaveRootAuthorizationRequired,
+        _payloadOf(container.read(settingsPageControllerProvider))
+            .defaultSaveRootAuthorizationRequired,
         isTrue,
       );
       await controller.updateDefaultSavePath('/fixtures/Music');

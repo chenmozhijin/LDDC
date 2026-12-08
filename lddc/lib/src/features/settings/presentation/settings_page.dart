@@ -1,10 +1,13 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     hide AsyncError, AsyncLoading;
 
 import '../../../core/i18n/i18n.dart';
+
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import '../../../shared/ui/components/components.dart';
 import '../application/settings_page_controller.dart';
 import '../application/settings_page_models.dart';

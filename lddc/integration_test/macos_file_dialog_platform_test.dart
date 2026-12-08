@@ -199,9 +199,8 @@ Future<void> _writeHybridState({
   await directory.create(recursive: true);
   final File target = _hybridStateFile(scenario);
   final File staging = File('${target.path}.tmp');
-  final String executablePath = await File(
-    Platform.resolvedExecutable,
-  ).resolveSymbolicLinks();
+  final String executablePath = await File(Platform.resolvedExecutable)
+      .resolveSymbolicLinks();
   // macOS 可执行文件固定位于 App.app/Contents/MacOS 下。把实际 bundle 路径交给
   // XCUITest，避免同一 bundle id 的 DerivedData 构建抢占正在运行的 Flutter 应用代理。
   final String appBundlePath = p.dirname(p.dirname(p.dirname(executablePath)));

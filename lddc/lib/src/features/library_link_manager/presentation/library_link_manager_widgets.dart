@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/i18n/i18n.dart';
 import '../../../core/library_link/library_link.dart';
+
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../../../shared/ui/components/adaptive_path_text.dart';
 
 /// 用列表行内使用的字号中最大缩放比，统一计算虚拟列表 extent 和配置 chip 高度。

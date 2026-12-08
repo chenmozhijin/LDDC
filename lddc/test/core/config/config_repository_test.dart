@@ -213,12 +213,13 @@ void main() {
     test('legacy_extras 在多次读写中保持快照且不丢失', () async {
       final Map<String, Object?> legacyMap = <String, Object?>{'k': 'v'};
       final List<Object?> legacyList = <Object?>['a', 1];
-      final _RecordingConfigStorage storage =
-          _RecordingConfigStorage(<String, Object?>{
-            ConfigKey.lyricsMsDigits: 3,
-            'legacy.map': legacyMap,
-            'legacy.list': legacyList,
-          });
+      final _RecordingConfigStorage storage = _RecordingConfigStorage(
+        <String, Object?>{
+          ConfigKey.lyricsMsDigits: 3,
+          'legacy.map': legacyMap,
+          'legacy.list': legacyList,
+        },
+      );
       final DefaultConfigRepository repository = DefaultConfigRepository(
         storage: storage,
       );
@@ -277,13 +278,14 @@ void main() {
     });
 
     test('OpenAI 新预设可读取写回且不新增 reasoning 配置键', () async {
-      final InMemoryConfigStorage storage =
-          InMemoryConfigStorage(<String, Object?>{
-            ConfigKey.translateOpenAiProfile: 'DEEPSEEK',
-            ConfigKey.translateOpenAiBaseUrl: 'https://api.deepseek.com',
-            ConfigKey.translateOpenAiApiKey: 'sk-demo',
-            ConfigKey.translateOpenAiModel: 'deepseek-v4-flash',
-          });
+      final InMemoryConfigStorage storage = InMemoryConfigStorage(
+        <String, Object?>{
+          ConfigKey.translateOpenAiProfile: 'DEEPSEEK',
+          ConfigKey.translateOpenAiBaseUrl: 'https://api.deepseek.com',
+          ConfigKey.translateOpenAiApiKey: 'sk-demo',
+          ConfigKey.translateOpenAiModel: 'deepseek-v4-flash',
+        },
+      );
       final DefaultConfigRepository repository = DefaultConfigRepository(
         storage: storage,
       );
@@ -363,11 +365,12 @@ void main() {
     });
 
     test('update 写入失败时不发布内存状态，后续操作仍可重试', () async {
-      final _FailOnceConfigStorage storage =
-          _FailOnceConfigStorage(<String, Object?>{
-            configSchemaVersionKey: ConfigDefaults.currentSchemaVersion,
-            ...ConfigDefaults.requiredKeyDefaults,
-          });
+      final _FailOnceConfigStorage storage = _FailOnceConfigStorage(
+        <String, Object?>{
+          configSchemaVersionKey: ConfigDefaults.currentSchemaVersion,
+          ...ConfigDefaults.requiredKeyDefaults,
+        },
+      );
       final DefaultConfigRepository repository = DefaultConfigRepository(
         storage: storage,
       );
@@ -473,11 +476,12 @@ void main() {
     });
 
     test('refreshFromStorage 读取失败时保留旧快照且后续可重试', () async {
-      final _RecordingConfigStorage storage =
-          _RecordingConfigStorage(<String, Object?>{
-            configSchemaVersionKey: ConfigDefaults.currentSchemaVersion,
-            ...ConfigDefaults.requiredKeyDefaults,
-          });
+      final _RecordingConfigStorage storage = _RecordingConfigStorage(
+        <String, Object?>{
+          configSchemaVersionKey: ConfigDefaults.currentSchemaVersion,
+          ...ConfigDefaults.requiredKeyDefaults,
+        },
+      );
       final DefaultConfigRepository repository = DefaultConfigRepository(
         storage: storage,
       );

@@ -166,8 +166,9 @@ class DesktopPanelCreateRequest {
   final PanelSurfaceUpdate? initialSurface;
 }
 
-typedef DesktopPanelWindowIntentHandler =
-    Future<bool> Function(DesktopPanelWindowIntent intent);
+typedef DesktopPanelWindowIntentHandler = Future<bool> Function(
+  DesktopPanelWindowIntent intent,
+);
 
 /// foobar embedded Panel 宿主抽象。
 abstract interface class DesktopPanelWindowHostPort {

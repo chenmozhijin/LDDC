@@ -4,7 +4,9 @@ import '../../core/config/config.dart';
 import '../../core/i18n/i18n.dart';
 import '../../core/logging/logging.dart';
 import '../../platform/desktop/service_host/desktop_main_window_host_page.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import '../../platform/desktop/window/desktop_window_strings_host_mapper.dart';
 import '../../shared/ui/theme/app_theme_factory.dart';
 import '../app.dart';

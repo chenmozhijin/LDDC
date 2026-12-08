@@ -277,20 +277,16 @@ void main() {
         }
       });
       for (int index = 0; index < 5; index += 1) {
-        File(
-          '${tempDir.path}${Platform.pathSeparator}$index.lrc',
-        ).writeAsStringSync('[00:00.00]demo');
+        File('${tempDir.path}${Platform.pathSeparator}$index.lrc')
+            .writeAsStringSync('[00:00.00]demo');
       }
       // scanner 必须复用本地歌词统一输入扩展能力，避免批量转换能解析却不能选。
-      File(
-        '${tempDir.path}${Platform.pathSeparator}subtitle.ssa',
-      ).writeAsStringSync('[Script Info]');
-      File(
-        '${tempDir.path}${Platform.pathSeparator}plain.txt',
-      ).writeAsStringSync('[00:00.00]text');
-      File(
-        '${tempDir.path}${Platform.pathSeparator}ignored.md',
-      ).writeAsStringSync('ignored');
+      File('${tempDir.path}${Platform.pathSeparator}subtitle.ssa')
+          .writeAsStringSync('[Script Info]');
+      File('${tempDir.path}${Platform.pathSeparator}plain.txt')
+          .writeAsStringSync('[00:00.00]text');
+      File('${tempDir.path}${Platform.pathSeparator}ignored.md')
+          .writeAsStringSync('ignored');
       final List<List<String>> chunks = <List<String>>[];
       final List<BatchConvertProgressMessage> progressMessages =
           <BatchConvertProgressMessage>[];
@@ -665,9 +661,10 @@ void main() {
       );
       await controller.addFiles();
       controller.updateTargetFormat(LyricsFormat.srt);
-      final FileSaveTarget plannedTarget = _readState(
-        container,
-      ).queueItems.single.target;
+      final FileSaveTarget plannedTarget = _readState(container)
+          .queueItems
+          .single
+          .target;
 
       final Future<void> run = controller.startOrCancel();
       await fileIo.existsStarted.future;
@@ -750,15 +747,14 @@ void main() {
           return confirmResult.future;
         },
         useCase: _StubBatchConvertUseCase(
-          handler:
-              ({
-                required List<BatchConvertItem> items,
-                required LyricsFormat targetFormat,
-                LyricsConvertOptions? convertOptions,
-                bool allowOverwrite = false,
-                BatchConvertCancellationToken? cancellationToken,
-                BatchConvertProgressCallback? onProgress,
-              }) async => fail('确认期间取消后不应启动转换'),
+          handler: ({
+            required List<BatchConvertItem> items,
+            required LyricsFormat targetFormat,
+            LyricsConvertOptions? convertOptions,
+            bool allowOverwrite = false,
+            BatchConvertCancellationToken? cancellationToken,
+            BatchConvertProgressCallback? onProgress,
+          }) async => fail('确认期间取消后不应启动转换'),
         ),
       );
       addTearDown(container.dispose);
@@ -965,9 +961,8 @@ void main() {
         final String source = p.join(dir.path, 's$index.lrc');
         await File(source).writeAsString('[00:00.00]覆盖清单');
         // 目标格式改成 srt 后，同名 .srt 已经存在：每条都走"覆盖已存在目标"分支。
-        await File(
-          p.join(dir.path, 's$index.srt'),
-        ).writeAsString('1\n00:00:00,000 --> 00:00:01,000\n覆盖清单');
+        await File(p.join(dir.path, 's$index.srt'))
+            .writeAsString('1\n00:00:00,000 --> 00:00:01,000\n覆盖清单');
         pickedFiles.add(
           PickedFileHandle(name: p.basename(source), path: source),
         );
@@ -1260,9 +1255,9 @@ void main() {
       await controller.addFiles();
       // 未选保存根时目标就是源文件旁边的新文件；源码里写入后它确实存在，
       // 因此这里必须走到路径打开器（而不是"文件不存在"提示）。
-      final BatchConvertQueueItem item = _readState(
-        container,
-      ).queueItems.single;
+      final BatchConvertQueueItem item = _readState(container)
+          .queueItems
+          .single;
       await controller.openOutputFile(item.id);
 
       expect(pathOpener.openedFiles, <String>[_localTargetPathOf(item)]);
@@ -1535,12 +1530,10 @@ void main() {
         files: const <PickedFileHandle>[
           PickedFileHandle(
             name: 'demo_song_that_has_a_very_long_name.lrc',
-            path:
-                r'D:\lyrics\very\long\source\path\with\many\segments\artist\album\disc1\demo_song_that_has_a_very_long_name.lrc',
+            path: r'D:\lyrics\very\long\source\path\with\many\segments\artist\album\disc1\demo_song_that_has_a_very_long_name.lrc',
           ),
         ],
-        saveRootDirectory:
-            r'D:\exports\very\long\target\root\with\many\segments\artist\album\disc1',
+        saveRootDirectory: r'D:\exports\very\long\target\root\with\many\segments\artist\album\disc1',
       );
       final ProviderContainer container = _createContainer(picker: picker);
       addTearDown(container.dispose);
@@ -1997,9 +1990,8 @@ Widget _buildTestApp(
       localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScaleFactor)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScaleFactor)),
         child: child!,
       ),
       home: const Scaffold(body: BatchConvertPage()),

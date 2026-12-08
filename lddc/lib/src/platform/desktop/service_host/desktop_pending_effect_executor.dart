@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../../../core/library_link/library_link.dart';
 import '../../../core/logging/logging.dart';
 import 'desktop_service_coordinator.dart';
@@ -452,8 +453,9 @@ final class DesktopPendingEffectExecutor {
 }
 
 typedef DesktopLinkedLyricsLoader = Future<Lyrics> Function(String lyricsPath);
-typedef DesktopAutoFetchRunner =
-    Future<AutoFetchResult> Function(AutoFetchRequest request);
+typedef DesktopAutoFetchRunner = Future<AutoFetchResult> Function(
+  AutoFetchRequest request,
+);
 typedef DesktopAutoSaveDirectoryResolver = Future<Directory> Function();
 
 Future<Directory> _missingAutoSaveDirectoryResolver() async {

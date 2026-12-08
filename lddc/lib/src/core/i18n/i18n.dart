@@ -2,7 +2,9 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 
 import '../config/app_config.dart';
+
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'l10n/app_localizations.dart';
 
 /// 应用与独立 Material/Cupertino 组件共用的本地化委托。

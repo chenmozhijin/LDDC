@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:typed_data';
+
 import '../../../core/config/config.dart';
 import '../../../core/logging/logging.dart';
 import '../ipc/desktop_ipc.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import '../window/desktop_playback_control_host_mapper.dart';
 import 'desktop_selector_context_builder.dart';
 import 'desktop_floating_effect_executor.dart';
@@ -1156,8 +1159,7 @@ final class DesktopServiceCoordinator {
   }
 }
 
-typedef DesktopControlCommandSender =
-    Future<bool> Function({
-      required int instanceId,
-      required DesktopControlCommandTask task,
-    });
+typedef DesktopControlCommandSender = Future<bool> Function({
+  required int instanceId,
+  required DesktopControlCommandTask task,
+});

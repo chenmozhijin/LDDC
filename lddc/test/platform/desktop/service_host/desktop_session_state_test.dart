@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/platform/desktop/ipc/desktop_ipc.dart';
+
 import '../../../support/desktop_service_host_exports.dart';
 
 void main() {

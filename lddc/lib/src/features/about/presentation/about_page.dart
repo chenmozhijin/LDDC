@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart'
 
 import '../../../core/i18n/i18n.dart';
 import '../../../core/i18n/l10n/app_localizations.dart';
+
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import '../../../shared/ui/components/components.dart';
 import '../application/about_page_controller.dart';
 import '../application/about_page_models.dart';

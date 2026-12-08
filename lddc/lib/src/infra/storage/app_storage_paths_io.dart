@@ -7,8 +7,9 @@ import '../../core/storage/app_storage_paths_port.dart';
 
 typedef DirectoryResolver = Future<Directory> Function();
 typedef NullableDirectoryResolver = Future<Directory?> Function();
-typedef WindowsKnownFolderPathResolver =
-    Future<String?> Function(String folderId);
+typedef WindowsKnownFolderPathResolver = Future<String?> Function(
+  String folderId,
+);
 
 /// `FOLDERID_RoamingAppData`
 const String kWindowsKnownFolderRoamingAppData =

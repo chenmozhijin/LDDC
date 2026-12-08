@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/config/config.dart';
+
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import 'open_lyrics_dependencies.dart';
 import 'open_lyrics_file_reader.dart';
 import 'open_lyrics_input_decoder.dart';

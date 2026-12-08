@@ -1084,12 +1084,14 @@ class _FakeEmbeddedPanelShellPort implements DesktopWindowsPanelShellPort {
     createRequests.add(request);
     await createCompleter?.future;
     if (emitRuntimeReady) {
-      await channels[request.channelName]!
-          .emit(DesktopWindowMethodNames.panelRuntimeReady, <String, Object?>{
-            'instanceId': request.instanceId,
-            'panelId': request.panelId,
-            'generation': request.generation,
-          });
+      await channels[request.channelName]!.emit(
+        DesktopWindowMethodNames.panelRuntimeReady,
+        <String, Object?>{
+          'instanceId': request.instanceId,
+          'panelId': request.panelId,
+          'generation': request.generation,
+        },
+      );
     }
     return const DesktopPanelSurfaceState(
       surfaceRevision: 1,

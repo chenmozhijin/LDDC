@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'dart:math' as math;
 
 import '../../../core/logging/logging.dart';
+
 import 'package:lddc_desktop_protocol/lddc_desktop_protocol.dart';
+
 import 'desktop_service_bootstrap_io.dart';
 import 'desktop_service_coordinator.dart';
 import 'desktop_panel_host_bridge.dart';

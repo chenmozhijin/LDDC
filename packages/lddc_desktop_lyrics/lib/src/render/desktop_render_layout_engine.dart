@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import 'desktop_lyrics_content_filter.dart';
+
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'desktop_render_cache.dart';
 import 'desktop_render_models.dart';
 

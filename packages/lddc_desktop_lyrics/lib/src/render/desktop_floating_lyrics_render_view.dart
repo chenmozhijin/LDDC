@@ -10,10 +10,12 @@ import 'desktop_render_cache.dart';
 import 'desktop_render_layout_engine.dart';
 import 'desktop_render_models.dart';
 
-typedef DesktopFloatingFrameCandidateHandler =
-    Future<bool> Function(DesktopFloatingFrameMetrics metrics);
-typedef DesktopFloatingFrameCommittedHandler =
-    Future<void> Function(DesktopFloatingFrameMetrics metrics);
+typedef DesktopFloatingFrameCandidateHandler = Future<bool> Function(
+  DesktopFloatingFrameMetrics metrics,
+);
+typedef DesktopFloatingFrameCommittedHandler = Future<void> Function(
+  DesktopFloatingFrameMetrics metrics,
+);
 
 /// 浮窗歌词真实绘制入口。
 ///
@@ -227,19 +229,18 @@ class _DesktopFloatingLyricsRenderViewState
     _layoutKey = nextKey;
     _layoutRevision += 1;
     _layoutDocument =
-        DesktopRenderFrameCompiler(
-          layoutEngine: widget.layoutEngine,
-        ).buildFloatingLayoutDocument(
-          plan: plan,
-          viewportSize: _viewportSize,
-          fontFamily: widget.fontFamily,
-          configuredFontSize: widget.fontSize,
-          fontSizeMode: widget.fontSizeMode,
-          showFurigana: widget.showFurigana,
-          devicePixelRatio: _devicePixelRatio,
-          glyphMeasureCache: _glyphMeasureCache,
-          lineMeasureCache: _lineMeasureCache,
-        );
+        DesktopRenderFrameCompiler(layoutEngine: widget.layoutEngine)
+            .buildFloatingLayoutDocument(
+              plan: plan,
+              viewportSize: _viewportSize,
+              fontFamily: widget.fontFamily,
+              configuredFontSize: widget.fontSize,
+              fontSizeMode: widget.fontSizeMode,
+              showFurigana: widget.showFurigana,
+              devicePixelRatio: _devicePixelRatio,
+              glyphMeasureCache: _glyphMeasureCache,
+              lineMeasureCache: _lineMeasureCache,
+            );
     return _layoutDocument;
   }
 
@@ -248,13 +249,12 @@ class _DesktopFloatingLyricsRenderViewState
     required DesktopFloatingLayoutDocument document,
     required int? estimatedPlaybackTimeMs,
   }) {
-    return DesktopRenderFrameCompiler(
-      layoutEngine: widget.layoutEngine,
-    ).buildFloatingPainterFrame(
-      plan: plan,
-      document: document,
-      estimatedPlaybackTimeMs: estimatedPlaybackTimeMs,
-    );
+    return DesktopRenderFrameCompiler(layoutEngine: widget.layoutEngine)
+        .buildFloatingPainterFrame(
+          plan: plan,
+          document: document,
+          estimatedPlaybackTimeMs: estimatedPlaybackTimeMs,
+        );
   }
 
   void _scheduleCandidateEvaluation() {

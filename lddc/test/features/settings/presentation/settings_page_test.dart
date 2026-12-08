@@ -65,9 +65,9 @@ void main() {
       AppLanguage.values,
     );
     expect(
-      settingsAppLanguageDescriptors(
-        l10n,
-      ).skip(1).map((SettingsValueDescriptor<AppLanguage> item) => item.label),
+      settingsAppLanguageDescriptors(l10n)
+          .skip(1)
+          .map((SettingsValueDescriptor<AppLanguage> item) => item.label),
       <String>['简体中文', '繁體中文', 'English', 'Русский', '日本語', '한국어'],
     );
     expect(
@@ -97,13 +97,12 @@ void main() {
               openAssociationManager: () async {},
               openLogDirectory: () async {},
               clearCache: () async {},
-              logFailure:
-                  ({
-                    required String action,
-                    required Object error,
-                    required StackTrace stackTrace,
-                    required Map<String, Object?> fields,
-                  }) {},
+              logFailure: ({
+                required String action,
+                required Object error,
+                required StackTrace stackTrace,
+                required Map<String, Object?> fields,
+              }) {},
             ),
           ),
         ],
@@ -696,9 +695,8 @@ Widget _buildApp({double textScaleFactor = 1}) {
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (BuildContext context, Widget? child) {
         return MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(textScaleFactor)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScaleFactor)),
           child: child!,
         );
       },

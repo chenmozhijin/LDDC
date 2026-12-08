@@ -6,24 +6,25 @@ import '../../../core/config/config.dart';
 
 part 'settings_page_dependencies.g.dart';
 
-typedef SettingsConfigUpdater =
-    Future<AppConfig> Function(Map<String, Object?> patch);
+typedef SettingsConfigUpdater = Future<AppConfig> Function(
+  Map<String, Object?> patch,
+);
 
-typedef SettingsDirectoryPicker =
-    Future<String?> Function({String? initialDirectory});
+typedef SettingsDirectoryPicker = Future<String?> Function({
+  String? initialDirectory,
+});
 typedef SettingsSaveRootAccessActivator = Future<bool> Function(String path);
 typedef SettingsSaveRootAccessCanceller = Future<void> Function();
 
 Future<bool> _defaultSaveRootAccessActivator(String _) async => true;
 Future<void> _defaultSaveRootAccessCanceller() async {}
 
-typedef SettingsDiagnosticsLogger =
-    void Function({
-      required String action,
-      required Object error,
-      required StackTrace stackTrace,
-      required Map<String, Object?> fields,
-    });
+typedef SettingsDiagnosticsLogger = void Function({
+  required String action,
+  required Object error,
+  required StackTrace stackTrace,
+  required Map<String, Object?> fields,
+});
 
 class SettingsPageDependencies {
   const SettingsPageDependencies({

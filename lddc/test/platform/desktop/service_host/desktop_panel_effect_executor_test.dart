@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+
 import '../../../support/desktop_service_host_exports.dart';
 import '../../../support/desktop_service_test_support.dart';
 

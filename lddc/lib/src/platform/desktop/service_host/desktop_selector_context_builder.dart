@@ -1,6 +1,7 @@
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'desktop_session_state.dart';
 
 /// 构造桌面歌词选择器上下文，统一关键词与 refresh token 语义。

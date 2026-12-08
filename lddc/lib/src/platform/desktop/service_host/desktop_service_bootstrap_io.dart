@@ -18,13 +18,16 @@ import 'package:win32/win32.dart';
 import '../../../core/app_metadata.dart';
 import '../../../core/logging/logging.dart';
 import '../../../core/storage/app_storage_paths_port.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'desktop_service_launch_arguments.dart';
 
 typedef DesktopServiceLineWriter = void Function(String line);
 typedef DesktopServiceExitHandler = void Function(int exitCode);
-typedef DesktopServiceSingletonRequestHandler =
-    FutureOr<String?> Function(String message);
+typedef DesktopServiceSingletonRequestHandler = FutureOr<String?> Function(
+  String message,
+);
 typedef DesktopShowRequestHandler = Future<void> Function();
 
 /// 业务监听器收到 JSON 帧后，对 macOS 私有单实例控制帧的分发结果。

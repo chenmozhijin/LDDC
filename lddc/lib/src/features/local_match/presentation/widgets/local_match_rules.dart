@@ -853,9 +853,8 @@ class LocalMatchThresholdField extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             hint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.error,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).colorScheme.error),
           ),
         ],
       ],
@@ -973,9 +972,8 @@ class LocalMatchValidationNotice extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 context.l10n.localMatchValidationTitle,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: colorScheme.onErrorContainer,
-                ),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(color: colorScheme.onErrorContainer),
               ),
             ],
           ),
@@ -985,9 +983,8 @@ class LocalMatchValidationNotice extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
                 '• $message',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onErrorContainer,
-                ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: colorScheme.onErrorContainer),
               ),
             ),
         ],

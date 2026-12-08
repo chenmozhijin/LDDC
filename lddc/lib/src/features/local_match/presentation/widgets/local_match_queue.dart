@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/i18n/i18n.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import '../../../../shared/ui/components/components.dart';
 import '../../application/local_match_page_controller.dart';
 import '../../application/local_match_page_state.dart';
@@ -687,9 +689,8 @@ class LocalMatchErrorDetailsPanel extends ConsumerWidget {
           ),
           title: Text(
             context.l10n.localMatchErrorDetailsTitle(errors.length),
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: colorScheme.onErrorContainer,
-            ),
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(color: colorScheme.onErrorContainer),
           ),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           children: <Widget>[
@@ -700,9 +701,8 @@ class LocalMatchErrorDetailsPanel extends ConsumerWidget {
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Text(
                     error,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onErrorContainer,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.onErrorContainer),
                   ),
                 ),
               ),

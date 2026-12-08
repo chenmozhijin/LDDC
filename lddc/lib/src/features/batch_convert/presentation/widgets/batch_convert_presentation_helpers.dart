@@ -1,8 +1,11 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../../../../core/i18n/i18n.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import '../../application/batch_convert_page_state.dart';
 
 typedef BatchConvertStatusView = ({

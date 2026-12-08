@@ -2,14 +2,17 @@ import 'dart:async';
 
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'app_config.dart';
 import 'config_defaults.dart';
 import 'config_keys.dart';
 import 'config_migration.dart';
 
 typedef DefaultSavePathResolver = Future<String> Function();
-typedef ConfigDiagnosticSink =
-    void Function(String message, Map<String, Object?> fields);
+typedef ConfigDiagnosticSink = void Function(
+  String message,
+  Map<String, Object?> fields,
+);
 
 /// 配置存储端口：负责底层读写，不关心配置结构。
 ///

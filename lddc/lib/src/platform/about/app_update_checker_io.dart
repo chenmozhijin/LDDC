@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import '../../core/about/about_ports.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import 'app_update_checker_common.dart';
 
 AppUpdatePort createAppUpdatePort() => GitHubReleaseUpdatePort(

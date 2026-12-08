@@ -526,9 +526,8 @@ void main() {
       final DesktopIpcFramer framer = const DesktopIpcFramer();
       socket.add(
         framer.encodeJson(
-          const DesktopHelloMessage(
-            availableTaskNames: <String>['pause'],
-          ).toJson(),
+          const DesktopHelloMessage(availableTaskNames: <String>['pause'])
+              .toJson(),
         ),
       );
       await socket.flush();
@@ -712,158 +711,153 @@ void main() {
       }
     });
 
-    test(
-      'live routing 会处理插件 raw create_panel / update_panel_surface / destroy_panel / del_instance',
-      () async {
-        final _FakeWindowBackend backend = _FakeWindowBackend();
-        final DesktopServiceCoordinator coordinator = DesktopServiceCoordinator(
-          reducer: DesktopSessionReducer(),
-          sceneStore: DesktopInMemorySceneStore(),
-          floatingEffectExecutor: DesktopFloatingEffectExecutor(
-            windowBackend: backend,
-          ),
-          panelEffectExecutor: DesktopPanelEffectExecutor(
-            windowBackend: backend,
-          ),
-          selectorEffectExecutor: DesktopSelectorEffectExecutor(
-            windowBackend: backend,
-          ),
-        );
-        final DesktopServiceBootstrap bootstrap = DesktopServiceBootstrap(
-          singletonPort: _FakeSingletonBootstrapPort(),
-          exitHandler: (_) {},
-        );
-        final DesktopServiceHost host = DesktopServiceHost(
+    test('live routing 会处理插件 raw create_panel / update_panel_surface / destroy_panel / del_instance', () async {
+      final _FakeWindowBackend backend = _FakeWindowBackend();
+      final DesktopServiceCoordinator coordinator = DesktopServiceCoordinator(
+        reducer: DesktopSessionReducer(),
+        sceneStore: DesktopInMemorySceneStore(),
+        floatingEffectExecutor: DesktopFloatingEffectExecutor(
+          windowBackend: backend,
+        ),
+        panelEffectExecutor: DesktopPanelEffectExecutor(windowBackend: backend),
+        selectorEffectExecutor: DesktopSelectorEffectExecutor(
+          windowBackend: backend,
+        ),
+      );
+      final DesktopServiceBootstrap bootstrap = DesktopServiceBootstrap(
+        singletonPort: _FakeSingletonBootstrapPort(),
+        exitHandler: (_) {},
+      );
+      final DesktopServiceHost host = DesktopServiceHost(
+        coordinator: coordinator,
+        reducer: DesktopSessionReducer(),
+        bootstrap: bootstrap,
+        panelHostBridgeController: DesktopPanelHostBridgeController(
+          panelHost: backend.panelHost,
           coordinator: coordinator,
-          reducer: DesktopSessionReducer(),
-          bootstrap: bootstrap,
-          panelHostBridgeController: DesktopPanelHostBridgeController(
-            panelHost: backend.panelHost,
-            coordinator: coordinator,
-          ),
-        );
-        addTearDown(() async {
-          await host.dispose();
-          await coordinator.dispose();
-          await bootstrap.dispose();
-        });
+        ),
+      );
+      addTearDown(() async {
+        await host.dispose();
+        await coordinator.dispose();
+        await bootstrap.dispose();
+      });
 
-        await host.ensureStarted();
+      await host.ensureStarted();
 
-        final Socket socket = await Socket.connect(
-          InternetAddress.loopbackIPv4,
-          host.port!,
-        );
-        addTearDown(socket.destroy);
-        final DesktopIpcFramer framer = const DesktopIpcFramer();
-        socket.add(framer.encodeJson(const DesktopHelloMessage().toJson()));
-        await socket.flush();
-        final DesktopInstanceAckMessage ack = const DesktopIpcMessageCodec()
-            .decodeInstanceAck(await _readSingleFrame(socket));
+      final Socket socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        host.port!,
+      );
+      addTearDown(socket.destroy);
+      final DesktopIpcFramer framer = const DesktopIpcFramer();
+      socket.add(framer.encodeJson(const DesktopHelloMessage().toJson()));
+      await socket.flush();
+      final DesktopInstanceAckMessage ack = const DesktopIpcMessageCodec()
+          .decodeInstanceAck(await _readSingleFrame(socket));
 
-        socket.add(
-          framer.encodeJson(
-            DesktopChangMusicMessage(
-              instanceId: ack.instanceId,
-              title: 'Song',
-              artist: 'Artist',
-              album: 'Album',
-              durationMs: 180000,
-              path: r'D:\music\song.flac',
-              track: 1,
-            ).toJson(),
-          ),
-        );
-        socket.add(
-          framer.encodeJson(<String, Object?>{
-            'task': 'create_panel',
-            'id': ack.instanceId,
-            'panel_id': 9,
-            'host_window_id': 456,
-          }),
-        );
-        socket.add(
-          framer.encodeJson(<String, Object?>{
-            'task': 'update_panel_surface',
-            'id': ack.instanceId,
-            'panel_id': 9,
-            'width': 640,
-            'height': 180,
-            'size_space': 'host_physical_px',
-            'visible': true,
-          }),
-        );
-        socket.add(
-          framer.encodeJson(<String, Object?>{
-            'task': 'destroy_panel',
-            'id': ack.instanceId,
-            'panel_id': 9,
-          }),
-        );
-        socket.add(
-          framer.encodeJson(<String, Object?>{
-            'task': 'del_instance',
-            'id': ack.instanceId,
-          }),
-        );
-        await socket.flush();
-
-        await waitForCondition(
-          () => coordinator.sessionFor(ack.instanceId) == null,
-        );
-        await waitForCondition(
-          () =>
-              backend.panelHost.createCalls.any(
-                (({int hostWindowId, int instanceId, int panelId}) call) =>
-                    call.instanceId == ack.instanceId && call.panelId == 9,
-              ) &&
-              backend.panelHost.surfaceCalls.any(
-                (
-                  ({
-                    int instanceId,
-                    int panelId,
-                    int width,
-                    int height,
-                    PanelSizeSpace sizeSpace,
-                    bool visible,
-                  })
-                  call,
-                ) =>
-                    call.instanceId == ack.instanceId &&
-                    call.panelId == 9 &&
-                    call.width == 640 &&
-                    call.height == 180 &&
-                    call.visible,
-              ) &&
-              backend.panelHost.destroyCalls.any(
-                (({int instanceId, int panelId}) call) =>
-                    call.instanceId == ack.instanceId && call.panelId == 9,
-              ),
-        );
-
-        expect(coordinator.sessionFor(ack.instanceId), isNull);
-        expect(
-          backend.panelHost.createCalls,
-          contains((instanceId: ack.instanceId, panelId: 9, hostWindowId: 456)),
-        );
-        expect(
-          backend.panelHost.surfaceCalls,
-          contains((
+      socket.add(
+        framer.encodeJson(
+          DesktopChangMusicMessage(
             instanceId: ack.instanceId,
-            panelId: 9,
-            width: 640,
-            height: 180,
-            sizeSpace: PanelSizeSpace.hostPhysicalPx,
-            visible: true,
-          )),
-        );
-        expect(
-          backend.panelHost.destroyCalls,
-          contains((instanceId: ack.instanceId, panelId: 9)),
-        );
-        expect(backend.floatingHost.destroyCalls, contains(ack.instanceId));
-      },
-    );
+            title: 'Song',
+            artist: 'Artist',
+            album: 'Album',
+            durationMs: 180000,
+            path: r'D:\music\song.flac',
+            track: 1,
+          ).toJson(),
+        ),
+      );
+      socket.add(
+        framer.encodeJson(<String, Object?>{
+          'task': 'create_panel',
+          'id': ack.instanceId,
+          'panel_id': 9,
+          'host_window_id': 456,
+        }),
+      );
+      socket.add(
+        framer.encodeJson(<String, Object?>{
+          'task': 'update_panel_surface',
+          'id': ack.instanceId,
+          'panel_id': 9,
+          'width': 640,
+          'height': 180,
+          'size_space': 'host_physical_px',
+          'visible': true,
+        }),
+      );
+      socket.add(
+        framer.encodeJson(<String, Object?>{
+          'task': 'destroy_panel',
+          'id': ack.instanceId,
+          'panel_id': 9,
+        }),
+      );
+      socket.add(
+        framer.encodeJson(<String, Object?>{
+          'task': 'del_instance',
+          'id': ack.instanceId,
+        }),
+      );
+      await socket.flush();
+
+      await waitForCondition(
+        () => coordinator.sessionFor(ack.instanceId) == null,
+      );
+      await waitForCondition(
+        () =>
+            backend.panelHost.createCalls.any(
+              (({int hostWindowId, int instanceId, int panelId}) call) =>
+                  call.instanceId == ack.instanceId && call.panelId == 9,
+            ) &&
+            backend.panelHost.surfaceCalls.any(
+              (
+                ({
+                  int instanceId,
+                  int panelId,
+                  int width,
+                  int height,
+                  PanelSizeSpace sizeSpace,
+                  bool visible,
+                })
+                call,
+              ) =>
+                  call.instanceId == ack.instanceId &&
+                  call.panelId == 9 &&
+                  call.width == 640 &&
+                  call.height == 180 &&
+                  call.visible,
+            ) &&
+            backend.panelHost.destroyCalls.any(
+              (({int instanceId, int panelId}) call) =>
+                  call.instanceId == ack.instanceId && call.panelId == 9,
+            ),
+      );
+
+      expect(coordinator.sessionFor(ack.instanceId), isNull);
+      expect(
+        backend.panelHost.createCalls,
+        contains((instanceId: ack.instanceId, panelId: 9, hostWindowId: 456)),
+      );
+      expect(
+        backend.panelHost.surfaceCalls,
+        contains((
+          instanceId: ack.instanceId,
+          panelId: 9,
+          width: 640,
+          height: 180,
+          sizeSpace: PanelSizeSpace.hostPhysicalPx,
+          visible: true,
+        )),
+      );
+      expect(
+        backend.panelHost.destroyCalls,
+        contains((instanceId: ack.instanceId, panelId: 9)),
+      );
+      expect(backend.floatingHost.destroyCalls, contains(ack.instanceId));
+    });
 
     test('start 不会等待卡死的浮窗同步', () async {
       final _DelayedApplyFloatingHost floatingHost =

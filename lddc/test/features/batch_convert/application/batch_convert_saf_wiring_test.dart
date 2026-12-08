@@ -92,9 +92,8 @@ void main() {
         ),
       );
 
-      final PickedBatchConvertImportTree? picked = await _createPicker(
-        treePort,
-      ).pickImportTree(initialUri: _downloadTreeUri);
+      final PickedBatchConvertImportTree? picked = await _createPicker(treePort)
+          .pickImportTree(initialUri: _downloadTreeUri);
 
       expect(picked?.treeUri, _musicTreeUri);
       // 显示名两侧空白要去掉：标签会直接展示在落点预览里。
@@ -112,9 +111,8 @@ void main() {
         ),
       );
 
-      final PickedBatchConvertSaveTree? picked = await _createPicker(
-        treePort,
-      ).pickSaveTree();
+      final PickedBatchConvertSaveTree? picked = await _createPicker(treePort)
+          .pickSaveTree();
 
       expect(picked?.treeUri, _musicTreeUri);
       // 界面一旦出现 `content://` 就违反"展示层不出现编码 URI"的硬规则：这里留空，

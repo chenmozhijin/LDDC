@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
 
 import '../models/desktop_style_models.dart';

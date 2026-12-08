@@ -7,7 +7,9 @@ import '../../../core/app_metadata.dart';
 import '../../../core/config/config.dart';
 import '../../../core/i18n/i18n.dart';
 import '../../../core/i18n/l10n/app_localizations.dart';
+
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import 'about_page_dependencies.dart';
 import 'about_page_models.dart';
 

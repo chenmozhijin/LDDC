@@ -40,9 +40,8 @@ void main() {
       final String saveRoot = app.workspace.exportsDir.path;
       final String outputPath = p.join(saveRoot, 'demo.lrc');
 
-      await File(
-        sourcePath,
-      ).writeAsString('1\n00:00:00,000 --> 00:00:02,000\n集成测试\n');
+      await File(sourcePath)
+          .writeAsString('1\n00:00:00,000 --> 00:00:02,000\n集成测试\n');
       app.filePicker.files = <PickedFileHandle>[
         PickedFileHandle(name: 'demo.srt', path: sourcePath),
       ];

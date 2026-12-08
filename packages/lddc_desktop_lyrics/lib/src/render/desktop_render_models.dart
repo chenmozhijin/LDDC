@@ -618,14 +618,15 @@ class DesktopPanelPainterBlock {
     required this.state,
     required this.virtualRect,
     required Map<String, List<DesktopLyricsPainterLine>> lines,
-  }) : lines = Map<String, List<DesktopLyricsPainterLine>>.unmodifiable(<
-         String,
-         List<DesktopLyricsPainterLine>
-       >{
-         for (final MapEntry<String, List<DesktopLyricsPainterLine>> entry
-             in lines.entries)
-           entry.key: List<DesktopLyricsPainterLine>.unmodifiable(entry.value),
-       });
+  }) : lines = Map<String, List<DesktopLyricsPainterLine>>.unmodifiable(
+         <String, List<DesktopLyricsPainterLine>>{
+           for (final MapEntry<String, List<DesktopLyricsPainterLine>> entry
+               in lines.entries)
+             entry.key: List<DesktopLyricsPainterLine>.unmodifiable(
+               entry.value,
+             ),
+         },
+       );
 
   final int origIndex;
   final DesktopRenderLineState state;

@@ -99,19 +99,20 @@ void main() {
     test('rewriteDirectory 使用仓储 rewriteItems 保持删除写入事务边界', () async {
       final String oldRoot = p.join('library', 'old');
       final String newRoot = p.join('library', 'new');
-      final _FakeLibraryLinkRepository repository =
-          _FakeLibraryLinkRepository(<LibraryLinkItem>[
-            _buildItem(
-              1,
-              songPath: p.join(oldRoot, 'album', 'song.mp3'),
-              lyricsPath: p.join(oldRoot, 'lyrics', 'song.lrc'),
-            ),
-            _buildItem(
-              2,
-              songPath: p.join('library', 'other', 'song.mp3'),
-              lyricsPath: p.join('library', 'other', 'song.lrc'),
-            ),
-          ]);
+      final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository(
+        <LibraryLinkItem>[
+          _buildItem(
+            1,
+            songPath: p.join(oldRoot, 'album', 'song.mp3'),
+            lyricsPath: p.join(oldRoot, 'lyrics', 'song.lrc'),
+          ),
+          _buildItem(
+            2,
+            songPath: p.join('library', 'other', 'song.mp3'),
+            lyricsPath: p.join('library', 'other', 'song.lrc'),
+          ),
+        ],
+      );
       final LibraryLinkManagerUseCase useCase = LibraryLinkManagerUseCase(
         repository: repository,
         fileExists: (String path) async =>

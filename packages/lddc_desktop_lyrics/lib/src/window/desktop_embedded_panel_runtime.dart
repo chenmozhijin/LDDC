@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
 
 import '../projection/desktop_lyrics_scene.dart';
@@ -16,8 +17,9 @@ import 'desktop_window_method_names.dart';
 import 'desktop_window_payload_codec.dart';
 import 'desktop_window_app_configuration.dart';
 
-typedef EmbeddedPanelMethodCallHandler =
-    Future<dynamic> Function(MethodCall call);
+typedef EmbeddedPanelMethodCallHandler = Future<dynamic> Function(
+  MethodCall call,
+);
 
 /// Embedded Panel 运行时所需的最小双向通道。
 ///

@@ -295,9 +295,8 @@ class DesktopWindowLifecycleRegistryController
 
   @override
   void attachWindowId(DesktopWindowRef ref, String windowId, {String? reason}) {
-    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(
-      ref,
-    ).copyWith(windowId: windowId);
+    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(ref)
+        .copyWith(windowId: windowId);
     _replaceSnapshot(snapshot, reason: reason ?? 'attach-window-id');
   }
 
@@ -307,9 +306,8 @@ class DesktopWindowLifecycleRegistryController
     DesktopWindowDesiredState desiredState, {
     String? reason,
   }) {
-    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(
-      ref,
-    ).copyWith(desiredState: desiredState);
+    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(ref)
+        .copyWith(desiredState: desiredState);
     _replaceSnapshot(snapshot, reason: reason ?? 'set-desired');
   }
 
@@ -320,9 +318,8 @@ class DesktopWindowLifecycleRegistryController
     DesktopWindowObservedState? observedState,
     String? reason,
   }) {
-    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(
-      ref,
-    ).copyWith(desiredState: desiredState, observedState: observedState);
+    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(ref)
+        .copyWith(desiredState: desiredState, observedState: observedState);
     _replaceSnapshot(snapshot, reason: reason ?? 'command-issued');
   }
 
@@ -333,9 +330,8 @@ class DesktopWindowLifecycleRegistryController
     String? windowId,
     String? reason,
   }) {
-    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(
-      ref,
-    ).copyWith(observedState: observedState, windowId: windowId);
+    final DesktopWindowLifecycleSnapshot snapshot = _ensureSnapshot(ref)
+        .copyWith(observedState: observedState, windowId: windowId);
     _replaceSnapshot(snapshot, reason: reason ?? 'upsert-observed');
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'desktop_service_launch_arguments.dart';
 
 /// Web/非 IO 环境下的桌面服务引导占位实现。

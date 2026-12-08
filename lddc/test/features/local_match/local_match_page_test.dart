@@ -686,8 +686,7 @@ void main() {
       // 而不是改造前那种"一律写授权树根"的行为。
       final SongInfo songInfo = SongInfo(
         source: Source.local,
-        path:
-            'content://com.android.externalstorage.documents/tree/root/document/root%2FAlbum%2Fsong.mp3',
+        path: 'content://com.android.externalstorage.documents/tree/root/document/root%2FAlbum%2Fsong.mp3',
         title: 'Song',
         artist: SongArtist(<String>['Singer']),
       );
@@ -872,8 +871,7 @@ void main() {
         LocalMatchSongEntry(
           songInfo: SongInfo(
             source: Source.local,
-            path:
-                'content://com.android.externalstorage.documents/tree/root/document/root%2Fone.mp3',
+            path: 'content://com.android.externalstorage.documents/tree/root/document/root%2Fone.mp3',
             title: 'One',
           ),
           rootPath: tree.uri,
@@ -882,8 +880,7 @@ void main() {
         LocalMatchSongEntry(
           songInfo: SongInfo(
             source: Source.local,
-            path:
-                'content://com.android.externalstorage.documents/tree/root/document/root%2Ftwo.mp3',
+            path: 'content://com.android.externalstorage.documents/tree/root/document/root%2Ftwo.mp3',
             title: 'Two',
           ),
           rootPath: tree.uri,
@@ -1803,9 +1800,8 @@ void main() {
         findsOneWidget,
       );
 
-      Navigator.of(
-        tester.element(find.text(l10n.localMatchValidationTitle)),
-      ).pop();
+      Navigator.of(tester.element(find.text(l10n.localMatchValidationTitle)))
+          .pop();
       await tester.pumpAndSettle();
       expect(find.text(l10n.localMatchValidationTitle), findsNothing);
 
@@ -2044,8 +2040,7 @@ void main() {
                 type: LocalMatchingStatusType.success,
                 index: 0,
                 text: '成功',
-                path:
-                    'content://com.android.externalstorage.documents/tree/root/document/root%2FAlbum%2Fsong.lrc',
+                path: 'content://com.android.externalstorage.documents/tree/root/document/root%2FAlbum%2Fsong.lrc',
                 displayPath: '根目录/Album/song.lrc',
               );
               onProgress?.call(

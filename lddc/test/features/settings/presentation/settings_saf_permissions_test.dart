@@ -145,13 +145,12 @@ SettingsPageDependencies _dependencies(
   openAssociationManager: () async {},
   openLogDirectory: () async {},
   clearCache: () async {},
-  logFailure:
-      ({
-        required action,
-        required error,
-        required stackTrace,
-        required fields,
-      }) {},
+  logFailure: ({
+    required action,
+    required error,
+    required stackTrace,
+    required fields,
+  }) {},
 );
 
 class _TreePort extends Fake implements AndroidSafTreePort {

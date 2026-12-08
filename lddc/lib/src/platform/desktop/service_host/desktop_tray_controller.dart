@@ -9,12 +9,11 @@ import 'desktop_window_action_builder.dart';
 
 final AppLogger _trayControllerLogger = AppLogger.scope('tray-controller');
 
-typedef DesktopTrayActionRunner =
-    Future<bool> Function({
-      required int instanceId,
-      required DesktopWindowActionType action,
-      DesktopPlaybackControlTask? controlTask,
-    });
+typedef DesktopTrayActionRunner = Future<bool> Function({
+  required int instanceId,
+  required DesktopWindowActionType action,
+  DesktopPlaybackControlTask? controlTask,
+});
 
 typedef DesktopTrayExitHandler = Future<void> Function();
 

@@ -2,9 +2,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/capability/capability.dart';
 import '../../../core/config/config.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import 'local_match_input_picker.dart';
 
 /// Android 歌词保存实现工厂。
@@ -12,8 +14,10 @@ import 'local_match_input_picker.dart';
 /// 目录和模式由规划器解析，工厂只提供平台执行能力。
 typedef AndroidLyricsPersistenceFactory = LyricsSavePersistencePort Function();
 
-typedef OpenLocalMatchSongInSearch =
-    Future<void> Function(SongInfo songInfo, List<Source> preferredSources);
+typedef OpenLocalMatchSongInSearch = Future<void> Function(
+  SongInfo songInfo,
+  List<Source> preferredSources,
+);
 
 /// 本地匹配页面依赖门面。
 ///

@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import '../core/i18n/i18n.dart';
 import '../core/logging/logging.dart';
 import '../features/about/application/about_page_dependencies.dart';

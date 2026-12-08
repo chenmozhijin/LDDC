@@ -26,9 +26,8 @@ final class ErrorState extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               message,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: colorScheme.error),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.error),
               textAlign: TextAlign.center,
             ),
             if (onRetry != null && retryLabel != null) ...<Widget>[

@@ -250,16 +250,15 @@ class _DesktopPanelLyricsRenderViewState
     }
     _layoutKey = nextKey;
     _layoutDocument =
-        DesktopRenderFrameCompiler(
-          layoutEngine: widget.layoutEngine,
-        ).buildPanelLayoutDocument(
-          plan: plan,
-          viewportSize: _currentViewportSize,
-          fontFamily: widget.fontFamily,
-          fontSize: widget.fontSize * effectiveLayoutScale,
-          showFurigana: widget.showFurigana,
-          glyphMeasureCache: _glyphMeasureCache,
-        );
+        DesktopRenderFrameCompiler(layoutEngine: widget.layoutEngine)
+            .buildPanelLayoutDocument(
+              plan: plan,
+              viewportSize: _currentViewportSize,
+              fontFamily: widget.fontFamily,
+              fontSize: widget.fontSize * effectiveLayoutScale,
+              showFurigana: widget.showFurigana,
+              glyphMeasureCache: _glyphMeasureCache,
+            );
     return _layoutDocument;
   }
 
@@ -268,14 +267,13 @@ class _DesktopPanelLyricsRenderViewState
     required DesktopPanelLayoutDocument document,
     required int? estimatedPlaybackTimeMs,
   }) {
-    return DesktopRenderFrameCompiler(
-      layoutEngine: widget.layoutEngine,
-    ).buildPanelPainterFrame(
-      plan: plan,
-      document: document,
-      viewportHeight: _currentViewportSize.height,
-      estimatedPlaybackTimeMs: estimatedPlaybackTimeMs,
-    );
+    return DesktopRenderFrameCompiler(layoutEngine: widget.layoutEngine)
+        .buildPanelPainterFrame(
+          plan: plan,
+          document: document,
+          viewportHeight: _currentViewportSize.height,
+          estimatedPlaybackTimeMs: estimatedPlaybackTimeMs,
+        );
   }
 
   bool _refreshCurrentFrame() {

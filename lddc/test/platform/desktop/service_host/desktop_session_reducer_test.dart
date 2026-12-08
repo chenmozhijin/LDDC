@@ -4,6 +4,7 @@ import 'package:lddc/src/core/config/config.dart';
 import 'package:lddc/src/core/library_link/library_link.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc/src/platform/desktop/ipc/desktop_ipc.dart';
+
 import '../../../support/desktop_service_host_exports.dart';
 
 void main() {

@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'src/app/bootstrap/app_bootstrap.dart';
 import 'src/app/desktop/desktop_app.dart';
 import 'src/core/logging/logging.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'src/platform/desktop/window/embedded_panel_channel.dart';
 
 final AppLogger _panelEmbeddedLogger = AppLogger.scope('panel-embedded-main');

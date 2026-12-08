@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/desktop_style_models.dart';
+
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'desktop_render_cache.dart';
 import 'desktop_render_layout_engine.dart';
 import 'desktop_render_models.dart';

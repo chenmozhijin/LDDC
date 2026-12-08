@@ -11,6 +11,7 @@ import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_desktop_protocol/lddc_desktop_protocol.dart';
 import 'package:lddc/src/platform/desktop/service_host/desktop_exit_guard.dart';
 import 'package:lddc/src/platform/desktop/service_host/desktop_main_window_navigation.dart';
+
 import '../../../support/desktop_service_host_exports.dart';
 import '../../../support/desktop_service_test_support.dart';
 

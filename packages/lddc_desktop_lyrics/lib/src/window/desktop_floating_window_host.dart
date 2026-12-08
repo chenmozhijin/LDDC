@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
 
 import '../models/desktop_style_models.dart';

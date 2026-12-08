@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 
 import 'desktop_window_launch.dart';
 
-typedef DesktopRemoteWindowMethodHandler =
-    Future<Object?> Function(String method, Object? arguments);
+typedef DesktopRemoteWindowMethodHandler = Future<Object?> Function(
+  String method,
+  Object? arguments,
+);
 
 /// 判断 `desktop_multi_window` 的目标窗口通道是否尚未完成注册。
 ///

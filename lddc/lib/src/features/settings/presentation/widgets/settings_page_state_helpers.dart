@@ -6,7 +6,9 @@ import 'package:flutter/rendering.dart';
 import '../../../../core/config/config.dart';
 import '../../../../core/accessibility/app_action_semantics.dart';
 import '../../../../core/i18n/i18n.dart';
+
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import '../../application/settings_page_controller.dart';
 import '../../application/settings_page_models.dart';
 import '../settings_page.dart';

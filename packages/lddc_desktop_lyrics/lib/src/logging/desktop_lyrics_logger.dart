@@ -1,13 +1,12 @@
 /// 桌面歌词包使用的日志级别。
 enum DesktopLyricsLogLevel { trace, debug, info, warning, error }
 
-typedef DesktopLyricsLogCallback =
-    void Function(
-      String scope,
-      DesktopLyricsLogLevel level,
-      String message,
-      Map<String, Object?> fields,
-    );
+typedef DesktopLyricsLogCallback = void Function(
+  String scope,
+  DesktopLyricsLogLevel level,
+  String message,
+  Map<String, Object?> fields,
+);
 
 /// 可由宿主注入的轻量日志端口。
 ///

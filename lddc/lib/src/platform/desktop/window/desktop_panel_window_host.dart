@@ -9,8 +9,9 @@ import 'windows_desktop_panel_host_adapter.dart';
 
 final AppLogger _panelHostLogger = AppLogger.scope('panel-host');
 
-typedef EmbeddedPanelChannelFactory =
-    EmbeddedPanelMethodChannelPort Function(String channelName);
+typedef EmbeddedPanelChannelFactory = EmbeddedPanelMethodChannelPort Function(
+  String channelName,
+);
 
 /// Windows embedded Panel 的唯一生产宿主。
 ///

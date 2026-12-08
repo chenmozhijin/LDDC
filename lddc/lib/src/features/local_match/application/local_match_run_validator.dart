@@ -1,5 +1,6 @@
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import 'local_match_page_state.dart';
 
 /// 本地匹配启动前的统一校验。

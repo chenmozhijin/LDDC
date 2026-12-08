@@ -84,9 +84,8 @@ void main() {
         cue: true,
       );
       final fake = _FakeTreePort();
-      await AndroidSafLyricsSavePersistence(
-        treePort: fake,
-      ).saveBytes(target: planned.target!, bytes: bytes());
+      await AndroidSafLyricsSavePersistence(treePort: fake)
+          .saveBytes(target: planned.target!, bytes: bytes());
       expect(fake.writes.single.name, 'Cue Track.lrc');
       expect(
         fake.writes.single.segments,
@@ -97,9 +96,8 @@ void main() {
       final planned = plan(mode: mode, title: null);
       expect(planned.fileName, 'a.lrc');
       final fake = _FakeTreePort();
-      await AndroidSafLyricsSavePersistence(
-        treePort: fake,
-      ).saveBytes(target: planned.target!, bytes: bytes());
+      await AndroidSafLyricsSavePersistence(treePort: fake)
+          .saveBytes(target: planned.target!, bytes: bytes());
       expect(fake.writes.single.name, 'a.lrc');
     });
     test('云端标题不改变本地目录：$mode', () {
@@ -124,9 +122,8 @@ void main() {
       lyricsFormat: LyricsFormat.lineByLineLrc,
     );
     final fake = _FakeTreePort();
-    final outcome = await AndroidSafLyricsSavePersistence(
-      treePort: fake,
-    ).saveText(target: planned.target!, text: 'text');
+    final outcome = await AndroidSafLyricsSavePersistence(treePort: fake)
+        .saveText(target: planned.target!, text: 'text');
     expect(fake.writes.single.segments, isEmpty);
     expect(fake.writes.single.name, 'Remote.lrc');
     expect(outcome.displayPath, 'Lyrics/Remote.lrc');
@@ -193,9 +190,8 @@ void main() {
       ),
     ];
     expect(
-      await AndroidSafLyricsSavePersistence(
-        treePort: fake,
-      ).exists(target: target),
+      await AndroidSafLyricsSavePersistence(treePort: fake)
+          .exists(target: target),
       isTrue,
     );
   });
@@ -226,9 +222,8 @@ void main() {
         'content://missing',
       );
     expect(
-      await AndroidSafLyricsSavePersistence(
-        treePort: fake,
-      ).exists(target: plan().target!),
+      await AndroidSafLyricsSavePersistence(treePort: fake)
+          .exists(target: plan().target!),
       isFalse,
     );
     expect(fake.writes, isEmpty);
@@ -248,18 +243,16 @@ void main() {
       ),
     );
     expect(
-      await AndroidSafLyricsSavePersistence(
-        treePort: fake,
-      ).exists(target: target),
+      await AndroidSafLyricsSavePersistence(treePort: fake)
+          .exists(target: target),
       isTrue,
     );
     expect(fake.offsets, [0, 0, 128, 256]);
   });
   test('provider 调整输出名称时返回真实可读落点和正确 MIME', () async {
     final fake = _FakeTreePort()..actualName = 'Renamed.lrc';
-    final outcome = await AndroidSafLyricsSavePersistence(
-      treePort: fake,
-    ).saveBytes(target: plan().target!, bytes: bytes());
+    final outcome = await AndroidSafLyricsSavePersistence(treePort: fake)
+        .saveBytes(target: plan().target!, bytes: bytes());
     expect(outcome.displayPath, 'Music/Album/Renamed.lrc');
     expect(outcome.path, endsWith('/Renamed.lrc'));
     expect(fake.writes.single.mime, lyricsMimeTypeForName('Local.lrc'));
@@ -267,9 +260,8 @@ void main() {
   test('SAF 端口拒绝本地目标', () async {
     final fake = _FakeTreePort();
     await expectLater(
-      AndroidSafLyricsSavePersistence(
-        treePort: fake,
-      ).saveBytes(target: LocalFileTarget('lyrics.lrc'), bytes: bytes()),
+      AndroidSafLyricsSavePersistence(treePort: fake)
+          .saveBytes(target: LocalFileTarget('lyrics.lrc'), bytes: bytes()),
       throwsArgumentError,
     );
     expect(fake.writes, isEmpty);

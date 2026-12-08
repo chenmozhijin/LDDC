@@ -640,9 +640,8 @@ ProviderContainer _createContainer({
           return resolvedLyricsApi.getLyrics(path: lyricsPath);
         },
         runAutoFetch: (AutoFetchRequest request) {
-          return AutoFetchUseCase(
-            gateway: _NoopAutoFetchGateway(),
-          ).execute(request);
+          return AutoFetchUseCase(gateway: _NoopAutoFetchGateway())
+              .execute(request);
         },
         resolveAutoSaveDirectory: () async => Directory.systemTemp,
         fileSavePersistenceFactory: () => const FileLyricsSavePersistence(),

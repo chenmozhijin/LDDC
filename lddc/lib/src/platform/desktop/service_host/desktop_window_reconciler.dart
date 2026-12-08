@@ -1,15 +1,16 @@
 import '../../../core/logging/logging.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'desktop_floating_effect_executor.dart';
 import 'desktop_selector_effect_executor.dart';
 
 final AppLogger _windowReconcilerLogger = AppLogger.scope('window-reconciler');
 
-typedef DesktopDestroyPanelsForInstance =
-    Future<void> Function({
-      required int instanceId,
-      required Iterable<int> panelIds,
-    });
+typedef DesktopDestroyPanelsForInstance = Future<void> Function({
+  required int instanceId,
+  required Iterable<int> panelIds,
+});
 
 class DesktopWindowReconciler {
   DesktopWindowReconciler({

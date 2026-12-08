@@ -19,12 +19,11 @@ void main() {
       final DesktopTrayController controller = DesktopTrayController(
         trayPortFactory: trayFactory.call,
         sessionSnapshots: snapshots.stream,
-        runWindowAction:
-            ({
-              required int instanceId,
-              required DesktopWindowActionType action,
-              DesktopPlaybackControlTask? controlTask,
-            }) async => true,
+        runWindowAction: ({
+          required int instanceId,
+          required DesktopWindowActionType action,
+          DesktopPlaybackControlTask? controlTask,
+        }) async => true,
         exitApplication: () async {},
         iconAsset: 'assets/tray_icon.png',
         labels: _testTrayLabels,
@@ -144,9 +143,10 @@ void main() {
       final _FakeTrayPort trayPort = trayFactory.lastPort;
       expect(controller.selectedInstanceId, 1);
       expect(
-        _findInstanceEntries(
-          controller.menuEntries,
-        ).where((DesktopTrayMenuEntry entry) => entry.checked).single.key,
+        _findInstanceEntries(controller.menuEntries)
+            .where((DesktopTrayMenuEntry entry) => entry.checked)
+            .single
+            .key,
         'instance:1',
       );
 
@@ -240,12 +240,11 @@ void main() {
       final DesktopTrayController controller = DesktopTrayController(
         trayPortFactory: trayFactory.call,
         sessionSnapshots: snapshots.stream,
-        runWindowAction:
-            ({
-              required int instanceId,
-              required DesktopWindowActionType action,
-              DesktopPlaybackControlTask? controlTask,
-            }) async => true,
+        runWindowAction: ({
+          required int instanceId,
+          required DesktopWindowActionType action,
+          DesktopPlaybackControlTask? controlTask,
+        }) async => true,
         exitApplication: () async {},
         iconAsset: 'assets/tray_icon.png',
         labels: _testTrayLabels,
@@ -288,12 +287,11 @@ void main() {
       final DesktopTrayController controller = DesktopTrayController(
         trayPortFactory: trayFactory.call,
         sessionSnapshots: snapshots.stream,
-        runWindowAction:
-            ({
-              required int instanceId,
-              required DesktopWindowActionType action,
-              DesktopPlaybackControlTask? controlTask,
-            }) async => true,
+        runWindowAction: ({
+          required int instanceId,
+          required DesktopWindowActionType action,
+          DesktopPlaybackControlTask? controlTask,
+        }) async => true,
         exitApplication: () async {},
         iconAsset: 'assets/tray_icon.png',
         labels: _testTrayLabels,

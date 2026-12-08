@@ -4,10 +4,13 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import '../../../core/config/config.dart';
 import '../../../core/i18n/i18n.dart';
 import '../../../core/i18n/l10n/app_localizations.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import '../../../core/library_link/library_link.dart';
 import '../ipc/desktop_ipc.dart';
 import '../window/desktop_panel_snapshot_host_mapper.dart';

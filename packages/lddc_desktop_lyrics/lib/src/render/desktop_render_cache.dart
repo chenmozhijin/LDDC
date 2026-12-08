@@ -5,7 +5,9 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'desktop_lyrics_perf_stats.dart';
+
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import 'desktop_render_models.dart';
 
 /// 浮窗静态布局缓存键。

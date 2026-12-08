@@ -279,9 +279,9 @@ class _ColorEditorDialogState extends State<_ColorEditorDialog> {
           child: Text(context.l10n.actionCancel),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(
-            context,
-          ).pop(RgbColor(_r.round(), _g.round(), _b.round())),
+          onPressed: () =>
+              Navigator.of(context)
+                  .pop(RgbColor(_r.round(), _g.round(), _b.round())),
           child: Text(context.l10n.commonConfirm),
         ),
       ],
@@ -315,9 +315,8 @@ class _ColorChannelSlider extends StatelessWidget {
           ],
         ),
         SliderTheme(
-          data: SliderTheme.of(
-            context,
-          ).copyWith(activeTrackColor: activeColor, thumbColor: activeColor),
+          data: SliderTheme.of(context)
+              .copyWith(activeTrackColor: activeColor, thumbColor: activeColor),
           child: Slider(
             value: value,
             min: 0,

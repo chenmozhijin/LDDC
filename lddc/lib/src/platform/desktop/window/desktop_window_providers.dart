@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/config.dart';
 import '../../../core/library_link/library_link.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+
 import '../service_host/desktop_floating_effect_executor.dart';
 import '../service_host/desktop_exit_guard.dart';
 import '../service_host/desktop_main_window_navigation.dart';
@@ -19,7 +21,9 @@ import '../service_host/desktop_service_runtime_host_stub.dart'
     if (dart.library.io) '../service_host/desktop_service_runtime_host_io.dart';
 import '../service_host/desktop_session_reducer.dart';
 import '../service_host/desktop_tray_port.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'desktop_panel_window_host.dart';
 
 class DesktopWindowAppDependencies {

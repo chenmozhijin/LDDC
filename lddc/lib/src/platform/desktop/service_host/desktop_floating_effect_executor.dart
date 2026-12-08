@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import '../../../core/logging/logging.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import '../window/desktop_projection_host_mapper.dart';
 import 'desktop_session_state.dart';
 import 'desktop_window_action_builder.dart';

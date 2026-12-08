@@ -5,8 +5,10 @@ import '../../../core/i18n/i18n.dart';
 import '../../../core/i18n/l10n/app_localizations.dart';
 
 typedef DesktopDropHandler = Future<bool> Function(DragDropParseResult result);
-typedef DesktopDropErrorMessageBuilder =
-    String Function(BuildContext context, Object error);
+typedef DesktopDropErrorMessageBuilder = String Function(
+  BuildContext context,
+  Object error,
+);
 
 /// 将拖拽错误码转换为安全的本地化文案。
 ///

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
 
 import '../projection/desktop_lyrics_projection_runtime.dart';

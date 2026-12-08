@@ -122,24 +122,23 @@ void main() {
   testWidgets('窄屏英文与大字号下关联库条目不被固定高度裁切', (WidgetTester tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.binding.setSurfaceSize(const Size(390, 844));
-    final _FakeLibraryLinkRepository
-    repository = _FakeLibraryLinkRepository(<LibraryLinkItem>[
-      _buildItem(
-        7,
-        songPath:
-            r'C:\library\very_long_artist_name\very_long_album_name\disc_01\track_08_song.mp3',
-        lyricsPath:
-            r'C:\lyrics\archive\2026\matched\very_long_artist_name\track_08_song.lrc',
-        configSnapshot: const <String, Object?>{
-          'offset': 1200,
-          'langs': <String>['orig', 'ts', 'roma'],
-          'disable_auto_search': true,
-          'custom_mode': 'manual',
-          'prefer_source': 'kg',
-          'save_policy': 'overwrite',
-        },
-      ),
-    ]);
+    final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository(
+      <LibraryLinkItem>[
+        _buildItem(
+          7,
+          songPath: r'C:\library\very_long_artist_name\very_long_album_name\disc_01\track_08_song.mp3',
+          lyricsPath: r'C:\lyrics\archive\2026\matched\very_long_artist_name\track_08_song.lrc',
+          configSnapshot: const <String, Object?>{
+            'offset': 1200,
+            'langs': <String>['orig', 'ts', 'roma'],
+            'disable_auto_search': true,
+            'custom_mode': 'manual',
+            'prefer_source': 'kg',
+            'save_policy': 'overwrite',
+          },
+        ),
+      ],
+    );
     addTearDown(repository.dispose);
 
     await _pumpPage(
@@ -156,24 +155,23 @@ void main() {
   testWidgets('长俄文和非线性缩放使用行内最大缩放比', (WidgetTester tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.binding.setSurfaceSize(const Size(390, 844));
-    final _FakeLibraryLinkRepository
-    repository = _FakeLibraryLinkRepository(<LibraryLinkItem>[
-      _buildItem(
-        9,
-        songPath:
-            r'C:\Музыка\очень_длинный_исполнитель\длинный_альбом\диск_01\песня_001.mp3',
-        lyricsPath:
-            r'C:\Тексты\архив\2026\совпадения\очень_длинный_исполнитель\песня_001.lrc',
-        configSnapshot: const <String, Object?>{
-          'offset': 1200,
-          'langs': <String>['orig', 'ts', 'roma'],
-          'disable_auto_search': true,
-          'custom_mode': 'manual',
-          'prefer_source': 'kg',
-          'save_policy': 'overwrite',
-        },
-      ),
-    ]);
+    final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository(
+      <LibraryLinkItem>[
+        _buildItem(
+          9,
+          songPath: r'C:\Музыка\очень_длинный_исполнитель\длинный_альбом\диск_01\песня_001.mp3',
+          lyricsPath: r'C:\Тексты\архив\2026\совпадения\очень_длинный_исполнитель\песня_001.lrc',
+          configSnapshot: const <String, Object?>{
+            'offset': 1200,
+            'langs': <String>['orig', 'ts', 'roma'],
+            'disable_auto_search': true,
+            'custom_mode': 'manual',
+            'prefer_source': 'kg',
+            'save_policy': 'overwrite',
+          },
+        ),
+      ],
+    );
     addTearDown(repository.dispose);
 
     await _pumpPage(
@@ -226,12 +224,13 @@ void main() {
   });
 
   testWidgets('搜索防抖只提交最终关键词并在筛选变化时清空选择', (WidgetTester tester) async {
-    final _FakeLibraryLinkRepository repository =
-        _FakeLibraryLinkRepository(<LibraryLinkItem>[
-          _buildItem(0),
-          _buildItem(1),
-          _buildItem(2, songPath: r'C:\target\matched_song.mp3'),
-        ]);
+    final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository(
+      <LibraryLinkItem>[
+        _buildItem(0),
+        _buildItem(1),
+        _buildItem(2, songPath: r'C:\target\matched_song.mp3'),
+      ],
+    );
     addTearDown(repository.dispose);
     await _pumpPage(tester, repository);
 
@@ -261,11 +260,12 @@ void main() {
   });
 
   testWidgets('较慢的旧搜索结果不会覆盖后提交的新搜索', (WidgetTester tester) async {
-    final _FakeLibraryLinkRepository repository =
-        _FakeLibraryLinkRepository(<LibraryLinkItem>[
-          _buildItem(0, songPath: r'C:\slow\song.mp3'),
-          _buildItem(1, songPath: r'C:\fast\song.mp3'),
-        ]);
+    final _FakeLibraryLinkRepository repository = _FakeLibraryLinkRepository(
+      <LibraryLinkItem>[
+        _buildItem(0, songPath: r'C:\slow\song.mp3'),
+        _buildItem(1, songPath: r'C:\fast\song.mp3'),
+      ],
+    );
     addTearDown(repository.dispose);
     await _pumpPage(tester, repository);
 

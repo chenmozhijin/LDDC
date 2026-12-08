@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../ipc/desktop_ipc.dart';
 
 Map<String, Object?> _freezeObjectMap(

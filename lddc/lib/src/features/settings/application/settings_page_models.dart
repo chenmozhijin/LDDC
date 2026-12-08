@@ -1,4 +1,5 @@
 import '../../../core/config/config.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 /// 设置页分组：对齐Python版 `setting.py` 的配置分区语义。

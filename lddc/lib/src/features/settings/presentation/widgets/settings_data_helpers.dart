@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/config/config.dart';
 import '../../../../core/i18n/l10n/app_localizations.dart';
+
 import 'package:lddc_lyrics_flutter/lddc_lyrics_flutter.dart';
+
 import '../../application/settings_page_models.dart';
 
 SettingsPagePayload payloadOf(AsyncViewState<SettingsPagePayload> view) {
