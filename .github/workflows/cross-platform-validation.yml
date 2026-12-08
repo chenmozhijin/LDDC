@@ -986,8 +986,8 @@ jobs:
         continue-on-error: true
         working-directory: lddc
         # flutter test 会把 Generated.xcconfig 暂时指向 test listener；测试结束后
-        # 临时 listener 会被删除。原生测试前重建默认 main.dart，避免 Xcode
-        # 继续引用已不存在的临时入口。
+        # 临时 listener 会被删除。这里只恢复默认入口配置，XCTest 随后自行构建，
+        # 避免重复编译整个 Debug 应用。
         run: |
           mkdir -p build/integration_reports/ios-debug-rebuild
           python ../tool/test/process_group_supervisor.py \
@@ -998,7 +998,7 @@ jobs:
             --status build/integration_reports/ios-debug-rebuild/supervisor.json \
             --stdout build/integration_reports/ios-debug-rebuild/flutter.stdout.log \
             --stderr build/integration_reports/ios-debug-rebuild/flutter.stderr.log \
-            -- flutter build ios --debug --simulator
+            -- flutter build ios --debug --simulator --config-only
       - name: Run iOS native unit tests
         id: native_tests
         if: always() && steps.debug_rebuild.outcome == 'success'
@@ -1054,7 +1054,7 @@ jobs:
             --phase 'release_build|Release build|${{ steps.release_build.outcome }}' `
             --phase 'offline|Offline application|${{ steps.offline.outcome }}' `
             --phase 'native_channel|Native channels|${{ steps.native_channel.outcome }}' `
-            --phase 'debug_rebuild|Debug application|${{ steps.debug_rebuild.outcome }}' `
+            --phase 'debug_rebuild|Debug entrypoint configuration|${{ steps.debug_rebuild.outcome }}' `
             --phase 'native_tests|Native XCTest|${{ steps.native_tests.outcome }}' `
             --phase 'picker_cancel_required|Document Picker cancellation XCUITest|${{ steps.picker_cancel_required.outcome }}' `
             --phase 'simulator_cleanup|Simulator cleanup|${{ steps.simulator_cleanup.outcome }}'
@@ -1065,6 +1065,7 @@ jobs:
           name: ios-validation-diagnostics
           path: |
             lddc/build/integration_reports/ios-native/required-picker/**
+            lddc/build/integration_reports/ios-debug-rebuild/**
             lddc/build/integration_reports/ios-native-unit/**
           if-no-files-found: ignore
           retention-days: 7
