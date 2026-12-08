@@ -608,12 +608,12 @@ class SearchWorkflowController extends ChangeNotifier {
         .map((SearchSourceFailure failure) => failure.source)
         .toSet()
         .toList(growable: false);
-    final String keyword = state.keyword.trim();
-    if (keyword.isEmpty || sources.isEmpty) {
+    if (state.hasLoadMoreFailure) {
+      await loadMore(sources: sources);
       return;
     }
-    if (_hasLoadMoreFailure) {
-      await _retryFailedLoadMoreSources(sources);
+    final String keyword = state.keyword.trim();
+    if (keyword.isEmpty || sources.isEmpty) {
       return;
     }
 
@@ -656,7 +656,15 @@ class SearchWorkflowController extends ChangeNotifier {
         if (result == null) {
           continue;
         }
+        final Object? previousInfo = merged?.info;
         merged = merged == null ? result : merged + result;
+        if (previousInfo is SearchInfo && previousInfo.page != null) {
+          merged = merged.copyWith(
+            info: (merged.info! as SearchInfo).copyWith(
+              page: previousInfo.page,
+            ),
+          );
+        }
       }
       if (merged == null || (merged.isEmpty && failures.isNotEmpty)) {
         final String detail = _failureDetails(failures);
@@ -718,116 +726,6 @@ class SearchWorkflowController extends ChangeNotifier {
       }
       if (!_disposed && state.isSearching) {
         state = state.copyWith(isSearching: false);
-      }
-    }
-  }
-
-  bool get _hasLoadMoreFailure {
-    final AsyncViewState<List<SourceAware>> tableState = state.tableState;
-    if (tableState is! AsyncPartial<List<SourceAware>> ||
-        tableState.warningMessage == null) {
-      return false;
-    }
-    return SearchTableStatusMessage.decode(tableState.warningMessage!).$1 ==
-        SearchTableStatusMessageCode.loadMoreFailed;
-  }
-
-  Future<void> _retryFailedLoadMoreSources(List<Source> sources) async {
-    final APIResultList<SourceAware>? current = state.currentPathResult;
-    if (current == null || current.info is! SearchInfo) {
-      return;
-    }
-
-    final RequestCancellationToken token = RequestCancellationToken();
-    _searchCancellationToken = token;
-    final int generation = _startTableGeneration();
-    _sourceRequestStartedCount += sources.length;
-    state = state.copyWith(
-      isLoadingMore: true,
-      tableState: AsyncPartial<List<SourceAware>>(
-        data: current.toList(growable: false),
-        message: SearchTableStatusMessageCode.fetchingSongList,
-      ),
-      clearSourceFailures: true,
-    );
-
-    try {
-      final List<SearchSourceQueryResult> entries = await _queryCoordinator
-          .loadMore(current, sources: sources, cancellationToken: token);
-      _sourceRequestSettledCount += entries.length;
-      if (token.isCancelled || !_isCurrentTableGeneration(generation)) {
-        return;
-      }
-
-      final APIResultList<SourceAware> merged = _mergePageResults(
-        current,
-        sources,
-        entries,
-      );
-      final List<SearchSourceFailure> failures = _failureSnapshots(entries);
-      final List<APIResultList<SourceAware>> path =
-          <APIResultList<SourceAware>>[...state.pathStack];
-      if (path.isNotEmpty) {
-        path[path.length - 1] = merged;
-      }
-      state = state.copyWith(
-        isLoadingMore: false,
-        pathStack: path,
-        sourceFailures: failures,
-        tableState: failures.isEmpty
-            ? AsyncSuccess<List<SourceAware>>(
-                data: merged.toList(growable: false),
-              )
-            : AsyncPartial<List<SourceAware>>(
-                data: merged.toList(growable: false),
-                warningMessage: SearchTableStatusMessage.encode(
-                  SearchTableStatusMessageCode.loadMoreFailed,
-                  _failureDetails(failures),
-                ),
-              ),
-      );
-      if (failures.isNotEmpty) {
-        _emitNotice(
-          SearchNoticeCode.searchLoadMoreFailed,
-          PageNoticeSeverity.warning,
-          detail: _failureDetails(failures),
-        );
-      }
-    } on Object catch (error) {
-      if (!token.isCancelled && _isCurrentTableGeneration(generation)) {
-        // 分页范围异常同样不能清空已展示结果；保留原失败详情，用户仍可从
-        // 结果尾部再次发起有界重试。
-        final List<SearchSourceFailure> failures = sources
-            .map(
-              (Source source) => SearchSourceFailure.bounded(
-                source: source,
-                kind: SearchSourceFailureKind.unknown,
-                detail: error.toString(),
-              ),
-            )
-            .toList(growable: false);
-        final String detail = _failureDetails(failures);
-        state = state.copyWith(
-          isLoadingMore: false,
-          sourceFailures: failures,
-          tableState: AsyncPartial<List<SourceAware>>(
-            data: current.toList(growable: false),
-            warningMessage: SearchTableStatusMessage.encode(
-              SearchTableStatusMessageCode.loadMoreFailed,
-              detail,
-            ),
-          ),
-        );
-        _emitNotice(
-          SearchNoticeCode.searchLoadMoreFailed,
-          PageNoticeSeverity.warning,
-          detail: detail,
-        );
-      }
-    } finally {
-      _releaseSearchToken(token);
-      if (!_disposed && state.isLoadingMore) {
-        state = state.copyWith(isLoadingMore: false);
       }
     }
   }
@@ -1102,51 +1000,63 @@ class SearchWorkflowController extends ChangeNotifier {
     return merged;
   }
 
-  /// 加载更多。
-  Future<void> loadMore() async {
+  /// 加载更多，重试时只传入上一批失败的来源。
+  Future<void> loadMore({Iterable<Source>? sources}) async {
     if (!state.canLoadMore) {
       return;
     }
     final APIResultList<SourceAware>? current = state.currentPathResult;
-    final Object? info = current?.info;
-    if (current == null || info is! SearchInfo || current.more.isEmpty) {
+    if (current == null || current.info is! SearchInfo) {
       return;
     }
+    final List<Source> available = current.more;
+    final List<Source> requested = (sources ?? available)
+        .where(available.contains)
+        .toList(growable: false);
+    if (requested.isEmpty) {
+      return;
+    }
+    final int generation = _startTableGeneration();
+    final RequestCancellationToken token = RequestCancellationToken();
+    _searchCancellationToken = token;
+    _sourceRequestStartedCount += requested.length;
+    final List<SearchSourceFailure> failures = state.sourceFailures
+        .where((failure) => !requested.contains(failure.source))
+        .toList();
+    APIResultList<SourceAware> merged = current;
     state = state.copyWith(
       isLoadingMore: true,
       clearStatusMessage: true,
       clearTranslationProgress: true,
     );
-    final int generation = _startTableGeneration();
-    final RequestCancellationToken token = RequestCancellationToken();
-    _searchCancellationToken = token;
-    _sourceRequestStartedCount += current.more.length;
-    final Map<Source, SearchSourceQueryResult> completed =
-        <Source, SearchSourceQueryResult>{};
-    late final List<SearchSourceQueryResult> entries;
     try {
-      entries = await _queryCoordinator.loadMore(
+      await _queryCoordinator.loadMore(
         current,
+        sources: requested,
         cancellationToken: token,
         onResult: (SearchSourceQueryResult entry) {
           if (token.isCancelled || !_isCurrentTableGeneration(generation)) {
             return;
           }
-          completed[entry.source] = entry;
-          final APIResultList<SourceAware> merged = _mergePageResults(
-            current,
-            current.more,
-            completed.values,
-          );
-          final List<APIResultList<SourceAware>> path =
-              <APIResultList<SourceAware>>[...state.pathStack];
-          if (path.isNotEmpty) {
-            path[path.length - 1] = merged;
+          final APIResultList<SourceAware>? page = entry.result;
+          if (page == null) {
+            failures.addAll(_failureSnapshots([entry]));
+          } else {
+            try {
+              merged = _appendSearchPage(merged, page, entry.source);
+            } on ArgumentError catch (error) {
+              failures.add(
+                SearchSourceFailure.bounded(
+                  source: entry.source,
+                  kind: SearchSourceFailureKind.unknown,
+                  detail: '合并搜索结果失败 · ${error.message}',
+                ),
+              );
+            }
           }
           state = state.copyWith(
-            isLoadingMore: true,
-            pathStack: path,
-            sourceFailures: _failureSnapshots(completed.values),
+            pathStack: <APIResultList<SourceAware>>[merged],
+            sourceFailures: List.unmodifiable(failures),
             tableState: AsyncPartial<List<SourceAware>>(
               data: merged.toList(growable: false),
               message: SearchTableStatusMessageCode.fetchingSongList,
@@ -1154,98 +1064,81 @@ class SearchWorkflowController extends ChangeNotifier {
           );
         },
       );
-      _sourceRequestSettledCount += entries.length;
-    } catch (_) {
-      if (!token.isCancelled && _isCurrentTableGeneration(generation)) {
-        state = state.copyWith(
-          isLoadingMore: false,
-          tableState: AsyncPartial<List<SourceAware>>(
-            data: current.toList(growable: false),
-            warningMessage: SearchTableStatusMessageCode.loadMoreFailed,
-          ),
-        );
-      }
-      _releaseSearchToken(token);
-      return;
-    }
-    if (token.isCancelled || !_isCurrentTableGeneration(generation)) {
-      _releaseSearchToken(token);
-      return;
-    }
-
-    APIResultList<SourceAware> merged = current;
-    try {
-      merged = _mergePageResults(current, current.more, entries);
-    } catch (_) {
-      if (!_isCurrentTableGeneration(generation)) {
+      if (token.isCancelled || !_isCurrentTableGeneration(generation)) {
         return;
       }
-      // APIResultList 用 ArgumentError 报告范围重叠或断裂，它不属于 Exception。
-      // 控制器边界必须捕获这类模型错误，保留已经展示的结果并允许用户重试，
-      // 避免自动触底加载把一次远端数据漂移升级为未处理异常。
+      final List<SourceAware> rows = merged.toList(growable: false);
+      final String pageFailureDetail = _failureDetails(
+        failures.where((failure) => requested.contains(failure.source)),
+      );
       state = state.copyWith(
         isLoadingMore: false,
-        tableState: AsyncPartial<List<SourceAware>>(
-          data: current.toList(growable: false),
-          warningMessage: SearchTableStatusMessageCode.loadMoreFailed,
-        ),
+        sourceFailures: List.unmodifiable(failures),
+        tableState: failures.isEmpty
+            ? AsyncSuccess<List<SourceAware>>(data: rows)
+            : AsyncPartial<List<SourceAware>>(
+                data: rows,
+                warningMessage: pageFailureDetail.isNotEmpty
+                    ? SearchTableStatusMessage.encode(
+                        SearchTableStatusMessageCode.loadMoreFailed,
+                        pageFailureDetail,
+                      )
+                    : SearchTableStatusMessageCode.partialSourceUnavailable,
+              ),
       );
+      if (pageFailureDetail.isNotEmpty) {
+        _emitNotice(
+          SearchNoticeCode.searchLoadMoreFailed,
+          PageNoticeSeverity.warning,
+          detail: pageFailureDetail,
+        );
+      }
+    } finally {
+      _sourceRequestSettledCount += requested.length;
       _releaseSearchToken(token);
-      return;
     }
-
-    final List<APIResultList<SourceAware>> path = <APIResultList<SourceAware>>[
-      ...state.pathStack,
-    ];
-    if (path.isNotEmpty) {
-      path[path.length - 1] = merged;
-    }
-
-    final List<SearchSourceFailure> failures = _failureSnapshots(entries);
-    final AsyncViewState<List<SourceAware>> nextTableState = failures.isNotEmpty
-        ? AsyncPartial<List<SourceAware>>(
-            data: merged.toList(growable: false),
-            warningMessage: SearchTableStatusMessage.encode(
-              SearchTableStatusMessageCode.loadMoreFailed,
-              _failureDetails(failures),
-            ),
-          )
-        : AsyncSuccess<List<SourceAware>>(data: merged.toList(growable: false));
-    state = state.copyWith(
-      isLoadingMore: false,
-      pathStack: path,
-      sourceFailures: failures,
-      tableState: nextTableState,
-    );
-    if (failures.isNotEmpty) {
-      _emitNotice(
-        SearchNoticeCode.searchLoadMoreFailed,
-        PageNoticeSeverity.warning,
-        detail: _failureDetails(failures),
-      );
-    }
-    _releaseSearchToken(token);
   }
 
-  APIResultList<SourceAware> _mergePageResults(
+  APIResultList<SourceAware> _appendSearchPage(
     APIResultList<SourceAware> current,
-    Iterable<Source> sources,
-    Iterable<SearchSourceQueryResult> entries,
+    APIResultList<SourceAware> page,
+    Source source,
   ) {
-    final Map<Source, SearchSourceQueryResult> bySource =
-        <Source, SearchSourceQueryResult>{
-          for (final SearchSourceQueryResult entry in entries)
-            entry.source: entry,
-        };
-    APIResultList<SourceAware> merged = current;
-    for (final Source source in sources) {
-      final APIResultList<SourceAware>? result = bySource[source]?.result;
-      if (result == null || result.isEmpty) {
-        continue;
-      }
-      merged = merged + result;
+    if (source != Source.qm) {
+      // 其他来源仍用原有的范围合并规则。合并信息时保留已记录的 QQ 页码。
+      return page.isEmpty
+          ? current
+          : (current + page).copyWith(info: current.info);
     }
-    return merged;
+    final SourceRange? incoming = page.sourceRanges[source];
+    if (incoming == null) {
+      return current;
+    }
+    final SourceRange? previous = current.sourceRanges[source];
+    final int loaded = previous?.length ?? 0;
+    if (incoming.start < loaded) {
+      throw ArgumentError(
+        '分页范围重叠：${previous?.toList()} 与 ${incoming.toList()}',
+      );
+    }
+    // QQ 的远端位置包含缺少的条目，列表范围只覆盖已经显示的结果。
+    final int end = loaded + page.length;
+    return APIResultList<SourceAware>(
+      [...current, ...page],
+      info: (current.info! as SearchInfo).copyWith(
+        page: (page.info! as SearchInfo).page,
+      ),
+      ranges: <Source, SourceRange>{
+        ...current.sourceRanges,
+        source: SourceRange(
+          start: 0,
+          end: end - 1,
+          total: end + incoming.total - incoming.end - 1,
+        ),
+      },
+      cached: current.cached && page.cached,
+      preserveOrder: true,
+    );
   }
 
   void _releaseSearchToken(RequestCancellationToken token) {

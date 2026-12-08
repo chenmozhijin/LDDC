@@ -449,10 +449,13 @@ class QualityToolTests(unittest.TestCase):
             (*build_tools.glob("*/apksigner"), *build_tools.glob("*/apksigner.bat")),
             key=lambda path: path.parent.name,
         )
+        android_jars = sorted(Path(sdk_root).glob("platforms/*/android.jar"))
         keytool = shutil.which("keytool")
         jarsigner = shutil.which("jarsigner")
-        if not signer_candidates or keytool is None or jarsigner is None:
-            self.skipTest("缺少 apksigner、keytool 或 jarsigner")
+        if not signer_candidates or not android_jars or keytool is None or jarsigner is None:
+            self.skipTest("缺少 Android 平台、apksigner、keytool 或 jarsigner")
+        apksigner = signer_candidates[-1]
+        aapt2 = apksigner.with_name("aapt2.exe" if os.name == "nt" else "aapt2")
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -504,15 +507,29 @@ class QualityToolTests(unittest.TestCase):
             self.assertEqual(exported.returncode, 0, exported.stderr.decode(errors="replace"))
             fingerprint = hashlib.sha256(exported.stdout).hexdigest()
 
+            # 使用真实 manifest 并关闭 v1 签名，覆盖发行 APK 的验签场景。
+            manifest = root / "AndroidManifest.xml"
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                'package="com.cmzj.lddc.signaturefixture">'
+                '<uses-sdk android:minSdkVersion="24"/><application/></manifest>',
+                encoding="utf-8",
+            )
+            apk_template = root / "template.apk"
+            verifier.run_command([
+                str(aapt2), "link", "--manifest", str(manifest),
+                "-I", str(android_jars[-1]), "-o", str(apk_template),
+            ])
+
             def make_apk(name: str, signed: bool = True) -> Path:
                 apk = root / name
-                with zipfile.ZipFile(apk, "w") as archive:
-                    archive.writestr("AndroidManifest.xml", b"test manifest")
+                shutil.copyfile(apk_template, apk)
+                with zipfile.ZipFile(apk, "a") as archive:
                     archive.writestr("classes.dex", b"test dex")
                 if signed:
-                    signed_apk = verifier.run_command(
+                    verifier.run_command(
                         [
-                            str(signer_candidates[-1]),
+                            str(apksigner),
                             "sign",
                             "--ks",
                             str(keystore),
@@ -522,8 +539,8 @@ class QualityToolTests(unittest.TestCase):
                             f"pass:{password}",
                             "--key-pass",
                             f"pass:{password}",
-                            "--min-sdk-version",
-                            "21",
+                            "--v1-signing-enabled",
+                            "false",
                             str(apk),
                         ]
                     )
@@ -559,7 +576,7 @@ class QualityToolTests(unittest.TestCase):
             aab = make_aab("valid.aab")
             arguments = [
                 "--apksigner",
-                str(signer_candidates[-1]),
+                str(apksigner),
                 "--jarsigner",
                 jarsigner,
                 "--keytool",

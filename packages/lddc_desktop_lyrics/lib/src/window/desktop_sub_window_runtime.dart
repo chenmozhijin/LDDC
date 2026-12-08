@@ -1,10 +1,14 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
-import 'package:window_manager/window_manager.dart';
+
+import 'package:lddc_desktop_lyrics/desktop_window_manager.dart';
 
 import '../projection/desktop_lyrics_scene.dart';
 import '../render/desktop_lyrics_perf_stats.dart';
@@ -17,15 +21,17 @@ import 'desktop_window_payload_codec.dart';
 import 'desktop_window_app_configuration.dart';
 
 typedef DesktopFloatingGeometryFlushHandler = Future<bool> Function();
-typedef DesktopFloatingFlagsApplyHandler =
-    Future<bool> Function(DesktopFloatingWindowFlags flags);
+typedef DesktopFloatingFlagsApplyHandler = Future<bool> Function(
+  DesktopFloatingWindowFlags flags,
+);
 typedef DesktopSubWindowRootDetachHandler = Future<void> Function();
 typedef DesktopSubWindowPrepareCloseHandler = Future<void> Function();
 typedef DesktopSubWindowHostResourceDrainHandler = Future<void> Function();
 typedef DesktopSelectorRuntimeDiagnosticsProvider =
     DesktopSelectorRuntimeDiagnostics Function();
-typedef DesktopSelectorConfigRefreshHandler =
-    Future<void> Function(int revision);
+typedef DesktopSelectorConfigRefreshHandler = Future<void> Function(
+  int revision,
+);
 
 /// 子窗口运行时单例。
 ///

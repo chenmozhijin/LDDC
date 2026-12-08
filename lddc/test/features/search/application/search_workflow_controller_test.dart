@@ -689,11 +689,10 @@ void main() {
       );
       expect(state.isLoadingMore, isFalse);
       expect(state.currentPathResult, hasLength(20));
+      expect(state.sourceFailures.single.source, Source.qm);
+      expect(state.sourceFailures.single.detail, contains('分页范围重叠'));
       expect(state.tableState, isA<AsyncPartial<List<SourceAware>>>());
-      expect(
-        (state.tableState as AsyncPartial<List<SourceAware>>).warningMessage,
-        SearchTableStatusMessageCode.loadMoreFailed,
-      );
+      expect(state.hasLoadMoreFailure, isTrue);
     });
 
     test('分页请求迟到不会取消正在打开的歌词预览', () async {
@@ -1646,8 +1645,7 @@ void main() {
         lyrics: _lyricsForSong(song, text: 'iOS 保存到文件'),
       );
       final _FakeAppFilePicker picker = _FakeAppFilePicker(
-        savedFilePath:
-            'file:///private/var/mobile/Containers/Data/lyrics/ios-save-file.lrc',
+        savedFilePath: 'file:///private/var/mobile/Containers/Data/lyrics/ios-save-file.lrc',
       );
       final ProviderContainer container = _createContainer(
         config: _buildConfig(searchSources: <String>['QM']),

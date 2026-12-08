@@ -1,6 +1,9 @@
 /// LDDC 的桌面歌词公共 API。
+// ignore_for_file: deprecated_member_use
+
 library;
 
+export 'desktop_window_manager.dart' show windowManager;
 export 'src/logging/desktop_lyrics_logger.dart';
 export 'src/models/desktop_style_models.dart';
 export 'src/projection/desktop_lyrics_scene.dart';

@@ -97,8 +97,10 @@ final class SearchQueryCoordinator {
       requestedSources.map((Source source) {
         final SourceRange? range = current.sourceRanges[source];
         final int currentCount = range?.length ?? 0;
-        // 不足整页但远端仍声明有更多时也向上取整，保证下一次请求不会重复当前页。
-        final int page = ((currentCount + pageSize - 1) ~/ pageSize) + 1;
+        // QQ 一页可能少于 30 条，页码使用本次搜索成功追加的请求页。
+        final int page = source == Source.qm
+            ? (info.page ?? 1) + 1
+            : ((currentCount + pageSize - 1) ~/ pageSize) + 1;
         return () => searchSource(
           source: source,
           keyword: info.keyword,

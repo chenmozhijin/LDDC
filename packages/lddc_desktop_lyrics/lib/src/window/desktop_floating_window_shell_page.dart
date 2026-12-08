@@ -1,10 +1,14 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
-import 'package:window_manager/window_manager.dart';
+
+import 'package:lddc_desktop_lyrics/desktop_window_manager.dart';
 
 import '../models/desktop_style_models.dart';
 import '../projection/desktop_lyrics_projection_runtime.dart';
@@ -189,9 +193,8 @@ class DesktopFloatingWindowShellPageState
                       opacity: _shouldShowFloatingBackdrop ? 1 : 0,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surface.withValues(alpha: 0.28),
+                          color: Theme.of(context).colorScheme.surface
+                              .withValues(alpha: 0.28),
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
@@ -400,26 +403,20 @@ class DesktopFloatingWindowShellPageState
       await windowManager.setAsFrameless();
       if (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.macOS) {
-        // window_manager 0.5.2 只在 Windows 和 macOS 实现窗口阴影接口。
-        // Linux 调用该方法会抛出 MissingPluginException，导致浮窗配置失败，
-        // 最终使隐藏服务无法在最后一个实例删除后正常退出。
+        // Linux 浮窗的阴影由窗口管理器的装饰策略决定。
         await windowManager.setHasShadow(false);
       }
     } else {
       await windowManager.setTitleBarStyle(TitleBarStyle.normal);
       if (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.macOS) {
-        // 有边框样式同样只能在插件明确支持阴影的桌面平台恢复阴影；
-        // Linux 保留窗口管理器自身的装饰策略，不调用不存在的原生通道。
         await windowManager.setHasShadow(true);
       }
     }
     await windowManager.setAlwaysOnTop(flags.alwaysOnTop);
     if (defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.macOS) {
-      // window_manager 0.5.2 的鼠标穿透通道仅在 Windows 和 macOS 注册。
-      // Linux 无条件调用会抛出 MissingPluginException，使浮窗创建反复失败，
-      // 并阻断最后实例删除后的服务退出；Linux 继续使用原生窗口默认命中行为。
+      // Linux 浮窗沿用原生窗口的默认鼠标命中行为。
       await windowManager.setIgnoreMouseEvents(flags.clickThrough);
     }
     await windowManager.setOpacity(flags.opacity);

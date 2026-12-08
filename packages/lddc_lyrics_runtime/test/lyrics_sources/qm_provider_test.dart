@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../support/internal_runtime_test_api.dart';
 
 void main() {
@@ -17,28 +18,29 @@ void main() {
           .cast<Map<String, dynamic>>();
 
   group('QmLyricsProvider', () {
-    test('search(SONG) 对齐Python版分页与字段映射', () async {
+    test('search(SONG) 使用 QQ 分类搜索并保留字段映射', () async {
       final _FakeQmExecutor executor = _FakeQmExecutor(
         <String, Map<String, Object?>>{
           'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_song': <Object?>[
-                _songPayload(
-                  id: 1357,
-                  mid: 'm-song-1',
-                  albumPmid: 'alb-song-1',
-                  title: '夏',
-                  subtitle: 'TV版',
-                  singerNames: <String>['A', 'B'],
-                  albumName: '专辑A',
-                  intervalS: 123,
-                  languageCode: 5,
-                ),
-              ],
-            },
-            'meta': <String, Object?>{'sum': 99},
-          },
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile':
+              <String, Object?>{
+                'body': <String, Object?>{
+                  'item_song': <Object?>[
+                    _songPayload(
+                      id: 1357,
+                      mid: 'm-song-1',
+                      albumPmid: 'alb-song-1',
+                      title: '夏',
+                      subtitle: 'TV版',
+                      singerNames: <String>['A', 'B'],
+                      albumName: '专辑A',
+                      intervalS: 123,
+                      languageCode: 5,
+                    ),
+                  ],
+                },
+                'meta': <String, Object?>{'sum': 99, 'nextpage': 2, 'ein': 29},
+              },
         },
       );
       final QmLyricsProvider provider = QmLyricsProvider(client: executor);
@@ -79,14 +81,14 @@ void main() {
         executor.calls.map((call) => '${call.module}.${call.method}').toList(),
         <String>[
           'music.getSession.session.GetSession',
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2',
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile',
         ],
       );
       expect(
-        executor.calls.last.param['search_id']?.toString().endsWith(','),
+        executor.calls.last.param['searchid']?.toString().endsWith(','),
         isTrue,
       );
-      final String searchId = executor.calls.last.param['search_id']! as String;
+      final String searchId = executor.calls.last.param['searchid']! as String;
       final BigInt searchValue = BigInt.parse(
         searchId.substring(0, searchId.length - 1),
       );
@@ -99,23 +101,26 @@ void main() {
         <String, Object?>{
           for (final MapEntry<String, Object?> entry
               in executor.calls.last.param.entries)
-            if (entry.key != 'search_id') entry.key: entry.value,
+            if (entry.key != 'searchid') entry.key: entry.value,
         },
         <String, Object?>{
-          'ver': 0,
+          'query': '夏',
+          'highlight': 1,
           'sub_searchid': 0,
           'search_type': 0,
-          'query': '夏',
-          'page_id': 1,
-          'page_num': 20,
-          'remoteplace': '',
-          'highlight': 0,
           'nqc_flag': 0,
+          'sin': 0,
+          'ein': 30,
+          'page_num': 1,
+          'num_per_page': 30,
+          'cat': 2,
           'grp': 1,
-          'multi_zhida': 1,
-          'auto_page': 1,
+          'remoteplace': 'search.android.keyboard',
           'from': '8,',
-          'seqno': 1,
+          'multi_zhida': 1,
+          'sem': 0,
+          'related_data': '',
+          'ambi_data': '',
         },
       );
     });
@@ -124,20 +129,22 @@ void main() {
       final _FakeQmExecutor executor = _FakeQmExecutor(
         <String, Map<String, Object?>>{
           'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_songlist': <Object?>[
-                <String, Object?>{
-                  'dissid': 77,
-                  'dissname': '<em>测试</em>歌单',
-                  'logo': 'https://example.test/cover.jpg',
-                  'songnum': 3,
-                  'createtime': '2026-07-29',
-                  'nickname': '<EM>创建者</EM>',
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile':
+              <String, Object?>{
+                'body': <String, Object?>{
+                  'item_songlist': <Object?>[
+                    <String, Object?>{
+                      'dissid': 77,
+                      'dissname': '<em>测试</em>歌单',
+                      'logo': 'https://example.test/cover.jpg',
+                      'songnum': 3,
+                      'createtime': '2026-07-29',
+                      'nickname': '<EM>创建者</EM>',
+                    },
+                  ],
                 },
-              ],
-            },
-          },
+                'meta': <String, Object?>{'nextpage': -1},
+              },
         },
       );
 
@@ -148,7 +155,7 @@ void main() {
       final SongListInfo songlist = result.single as SongListInfo;
       expect(songlist.title, '测试歌单');
       expect(songlist.author, '创建者');
-      expect(executor.calls.last.param['highlight'], 0);
+      expect(executor.calls.last.param['highlight'], 1);
     });
 
     test('search(SONG) 兼容 album.name/title 漂移与缺失字段', () async {
@@ -161,17 +168,18 @@ void main() {
       final _FakeQmExecutor executor = _FakeQmExecutor(
         <String, Map<String, Object?>>{
           'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_song': <Object?>[
-                _numberedSongPayload(1),
-                titleAlbum,
-                emptyNameAlbum,
-                missingAlbum,
-              ],
-            },
-            'meta': <String, Object?>{'sum': 4},
-          },
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile':
+              <String, Object?>{
+                'body': <String, Object?>{
+                  'item_song': <Object?>[
+                    _numberedSongPayload(1),
+                    titleAlbum,
+                    emptyNameAlbum,
+                    missingAlbum,
+                  ],
+                },
+                'meta': <String, Object?>{'sum': 4, 'nextpage': -1},
+              },
         },
       );
 
@@ -194,138 +202,52 @@ void main() {
       expect(songs[3].imgUrl, isNull);
     });
 
-    test('累计搜索响应只映射当前页并可与前页无重复合并', () async {
-      final _FakeQmExecutor page1Executor = _FakeQmExecutor(
-        <String, Map<String, Object?>>{
-          'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_song': <Object?>[
-                for (int index = 0; index < 20; index += 1)
-                  _numberedSongPayload(index),
-              ],
-            },
-            'meta': <String, Object?>{'sum': 10},
-          },
-        },
-      );
-      final _FakeQmExecutor page2Executor = _FakeQmExecutor(
-        <String, Map<String, Object?>>{
-          'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_song': <Object?>[
-                for (int index = 0; index < 40; index += 1)
-                  _numberedSongPayload(index),
-              ],
-            },
-            'meta': <String, Object?>{'sum': 10},
-          },
-        },
-      );
-
-      final APIResultList<SourceAware> page1 = await QmLyricsProvider(
-        client: page1Executor,
-      ).search(keyword: '累计', searchType: SearchType.song);
-      final APIResultList<SourceAware> page2 = await QmLyricsProvider(
-        client: page2Executor,
-      ).search(keyword: '累计', searchType: SearchType.song, page: 2);
-
-      expect(page2, hasLength(20));
-      expect(
-        page2.map((SourceAware item) => (item as SongInfo).id).toList(),
-        <String>[for (int index = 20; index < 40; index += 1) '$index'],
-      );
-      expect(
-        page2.sourceRanges[Source.qm],
-        const SourceRange(start: 20, end: 39, total: 40),
-      );
-
-      final APIResultList<SourceAware> merged = page1 + page2;
-      expect(merged, hasLength(40));
-      expect(
-        merged.sourceRanges[Source.qm],
-        const SourceRange(start: 0, end: 39, total: 40),
-      );
-      expect(
-        merged.map((SourceAware item) => (item as SongInfo).id).toSet(),
-        hasLength(40),
-      );
-    });
-
-    test('包装列表优先读取 total_num，并支持 estimate_sum', () async {
-      final _FakeQmExecutor albumExecutor = _FakeQmExecutor(
-        <String, Map<String, Object?>>{
-          'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_album': <String, Object?>{
-                'items': <Object?>[
-                  <String, Object?>{
-                    'id': 1,
-                    'name': '包装专辑',
-                    'pic': '',
-                    'song_num': 1,
-                    'publish_date': '',
-                    'singer': '歌手',
-                  },
-                ],
-                'total_num': 7,
-                'estimate_sum': 8,
-              },
-            },
-            'meta': <String, Object?>{'sum': 9},
-          },
-        },
-      );
-      final APIResultList<SourceAware> albums = await QmLyricsProvider(
-        client: albumExecutor,
-      ).search(keyword: '包装', searchType: SearchType.album);
-      expect(albums, hasLength(1));
-      expect(albums.sourceRanges[Source.qm]?.total, 7);
-
-      final _FakeQmExecutor songlistExecutor = _FakeQmExecutor(
-        <String, Map<String, Object?>>{
-          'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_songlist': <String, Object?>{
-                'items': <Object?>[],
-                'estimate_sum': 30,
-              },
-            },
-          },
-        },
-      );
-      final APIResultList<SourceAware> songlists = await QmLyricsProvider(
-        client: songlistExecutor,
-      ).search(keyword: '空', searchType: SearchType.songlist, page: 2);
-      expect(songlists, isEmpty);
-      expect(
-        songlists.sourceRanges[Source.qm],
-        const SourceRange(start: 20, end: 19, total: 30),
-      );
-    });
-
-    test('空页无 total 时 range end 为 start-1，total 回退为 start+count', () async {
+    test('短页按分类页码继续，结束以 nextpage 为准', () async {
       final _FakeQmExecutor executor = _FakeQmExecutor(
         <String, Map<String, Object?>>{
           'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{'item_song': <Object?>[]},
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile': {
+            'body': {
+              'item_song': [
+                for (int index = 0; index < 29; index++)
+                  _numberedSongPayload(index),
+              ],
+            },
+            'meta': {'sum': 300, 'nextpage': 3, 'ein': 59},
           },
         },
       );
+      final QmLyricsProvider provider = QmLyricsProvider(client: executor);
+      final APIResultList<SourceAware> page = await provider.search(
+        keyword: '短页',
+        searchType: SearchType.song,
+        page: 2,
+      );
+      expect(page, hasLength(29));
+      expect(page.more, [Source.qm]);
+      expect((page.info! as SearchInfo).page, 2);
+      expect(executor.calls.last.param['sin'], 30);
+      expect(executor.calls.last.param['page_num'], 2);
+      expect(executor.calls.last.param['remoteplace'], 'more.android.keyboard');
+    });
 
+    test('末页忽略估算总数，空结果仍保留请求的页码', () async {
+      final _FakeQmExecutor executor = _FakeQmExecutor(
+        <String, Map<String, Object?>>{
+          'music.getSession.session.GetSession': _sessionPayload(),
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile': {
+            'body': {'item_song': <Object?>[]},
+            'meta': {'sum': 300, 'nextpage': -1},
+          },
+        },
+      );
       final APIResultList<SourceAware> result = await QmLyricsProvider(
         client: executor,
-      ).search(keyword: '空页', searchType: SearchType.song, page: 3);
+      ).search(keyword: '末页', searchType: SearchType.song, page: 3);
 
       expect(result, isEmpty);
-      expect(
-        result.sourceRanges[Source.qm],
-        const SourceRange(start: 40, end: 39, total: 40),
-      );
+      expect(result.more, isEmpty);
+      expect((result.info! as SearchInfo).page, 3);
     });
 
     test('search(SONGID) 使用 get_songinfo 语义', () async {
@@ -390,22 +312,23 @@ void main() {
       final _FakeQmExecutor executor = _FakeQmExecutor(
         <String, Map<String, Object?>>{
           'music.getSession.session.GetSession': _sessionPayload(),
-          'music.adaptor.SearchAdaptorQMMobile.do_search_v2': <String, Object?>{
-            'body': <String, Object?>{
-              'item_album': <Object?>[
-                <String, Object?>{
-                  'id': 9,
-                  'albummid': 'alb-mid-9',
-                  'name': '夏影',
-                  'pic': 'https://img.example/9.jpg',
-                  'song_num': 12,
-                  'publish_date': '2024-01-02',
-                  'singer': 'Singer-X',
+          'music.search.SearchCgiService.DoSearchForQQMusicMobile':
+              <String, Object?>{
+                'body': <String, Object?>{
+                  'item_album': <Object?>[
+                    <String, Object?>{
+                      'id': 9,
+                      'albummid': 'alb-mid-9',
+                      'name': '夏影',
+                      'pic': 'https://img.example/9.jpg',
+                      'song_num': 12,
+                      'publish_date': '2024-01-02',
+                      'singer': 'Singer-X',
+                    },
+                  ],
                 },
-              ],
-            },
-            'meta': <String, Object?>{'sum': 1},
-          },
+                'meta': <String, Object?>{'sum': 1, 'nextpage': -1},
+              },
         },
       );
       final QmLyricsProvider provider = QmLyricsProvider(client: executor);

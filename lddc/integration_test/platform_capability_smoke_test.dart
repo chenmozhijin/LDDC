@@ -1,10 +1,13 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/core/capability/capability.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:lddc/src/platform/desktop/service_host/desktop_tray_port.dart';
+import 'package:window_manager/legacy.dart';
 
 import 'support/integration_harness.dart';
 import 'support/integration_reporter.dart';
@@ -68,6 +71,18 @@ void main() {
         return viewport.toJson();
       }, details: (Map<String, Object?> value) => value);
       if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        await reporter.runStep('native_tray_create_and_dispose', () async {
+          final tray = createDesktopTrayPort();
+          try {
+            // 新版插件走 FFI，直接验证已打包的图标能创建真实托盘。
+            await tray.initialize(
+              iconAsset: 'assets/tray_icon.png',
+              toolTip: 'LDDC',
+            );
+          } finally {
+            await tray.dispose();
+          }
+        });
         // viewport 尺寸本身只能证明 Flutter 正在渲染，不能证明桌面窗口插件
         // 工作。这里复用上面已经成功返回的真实 window_manager 调用结果；
         // 移动端不会再伪造 windowHost，更不会把应用自身 PID 说成桌面子进程。

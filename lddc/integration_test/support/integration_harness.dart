@@ -11,7 +11,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:lddc/src/app/bootstrap/app_providers.dart';
+
 import 'app_test_launcher.dart';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 import 'package:lddc/src/core/capability/capability.dart';
 import 'package:lddc/src/core/config/config.dart';
@@ -90,10 +92,8 @@ Future<String> captureIntegrationFailureScreenshot({
   required IntegrationRuntimeConfig runtimeConfig,
 }) async {
   await tester.pump();
-  // 截图只是失败诊断，不能无限阻塞原始错误报告。Flutter 的移动端
-  // integration_test 提供原生截图通道，桌面端则没有对应插件，因此使用
-  // 已由真实宿主引擎绘制的 RepaintBoundary。硬超时保证即使 raster 线程或
-  // 原生通道异常，reporter 仍能写入原始失败与截图错误。
+  // Android 使用原生截图通道，iOS 和桌面截取 Flutter 实际绘制的内容。
+  // 截图超时后，reporter 仍能写入原始失败与截图错误。
   final Uint8List pngBytes =
       await _captureIntegrationPngBytes(
         tester: tester,
@@ -124,15 +124,12 @@ Future<Uint8List> _captureIntegrationPngBytes({
   required GlobalKey screenshotBoundaryKey,
   required String screenshotName,
 }) async {
-  if (Platform.isAndroid || Platform.isIOS) {
+  if (Platform.isAndroid) {
     final IntegrationTestWidgetsFlutterBinding binding =
         IntegrationTestWidgetsFlutterBinding.instance;
-    if (Platform.isAndroid) {
-      // Android 的 integration_test 只能从 FlutterImageView 读取像素。转换会在
-      // 当前测试的 tearDown 中由 Flutter 自动恢复，不另外保留常驻表面。
-      await binding.convertFlutterSurfaceToImage();
-      await tester.pump();
-    }
+    // Android 从 FlutterImageView 读取像素，Flutter 会在 tearDown 恢复表面。
+    await binding.convertFlutterSurfaceToImage();
+    await tester.pump();
     return Uint8List.fromList(await binding.takeScreenshot(screenshotName));
   }
 
@@ -142,7 +139,10 @@ Future<Uint8List> _captureIntegrationPngBytes({
     throw StateError('集成测试截图边界尚未挂载');
   }
   final Uint8List? pngBytes = await tester.runAsync<Uint8List>(() async {
-    final ui.Image image = await renderObject.toImage(pixelRatio: 1);
+    // iOS 原生截图可能返回全透明画面。改为读取 Flutter 内容并保留物理分辨率。
+    final ui.Image image = await renderObject.toImage(
+      pixelRatio: Platform.isIOS ? tester.view.devicePixelRatio : 1,
+    );
     try {
       final ByteData? byteData = await image.toByteData(
         format: ui.ImageByteFormat.png,

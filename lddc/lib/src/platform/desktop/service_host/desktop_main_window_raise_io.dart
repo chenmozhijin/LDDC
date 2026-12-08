@@ -1,7 +1,9 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 import 'package:win32/win32.dart';
 
 import 'desktop_main_window_raise_result.dart';

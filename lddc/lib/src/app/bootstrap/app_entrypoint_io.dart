@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../panel_embedded_main.dart' as panel_embedded_main;
+import '../../platform/desktop/service_host/desktop_host_window_binding.dart';
 import '../../platform/desktop/service_host/desktop_service_bootstrap.dart';
 import '../../platform/desktop/service_host/desktop_service_launch_arguments.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import 'app_bootstrap.dart';
 import 'desktop_service_entrypoint_runner.dart';
 
@@ -47,6 +50,7 @@ Future<void> runAppEntrypoint(List<String> args) async {
     case DesktopServiceStartupMode.hiddenService:
       await runner.runHiddenService(args: args, serviceLaunch: serviceLaunch);
     case DesktopServiceStartupMode.mainWindow:
+      await bindDesktopHostWindow();
       await runner.runMainWindow(args: args, serviceLaunch: serviceLaunch);
   }
 }

@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -5,35 +7,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 
+import 'fake_native_window.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const MethodChannel windowManagerChannel = MethodChannel('window_manager');
   final DesktopEmbeddedPanelRuntime runtime =
       DesktopEmbeddedPanelRuntime.instance;
-  final List<MethodCall> windowManagerCalls = <MethodCall>[];
+  late FakeNativeWindow nativeWindow;
 
   setUp(() {
-    windowManagerCalls.clear();
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(windowManagerChannel, (
-          MethodCall call,
-        ) async {
-          windowManagerCalls.add(call);
-          if (call.method == 'getBounds') {
-            return <String, double>{
-              'x': 20,
-              'y': 30,
-              'width': 1200,
-              'height': 150,
-            };
-          }
-          return null;
-        });
+    nativeWindow = FakeNativeWindow();
+    windowManager.debugBindWindow(nativeWindow);
   });
 
   tearDown(() async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(windowManagerChannel, null);
+    windowManager.debugBindWindow(null);
     debugDefaultTargetPlatformOverride = null;
     await runtime.dispose();
   });
@@ -70,7 +58,7 @@ void main() {
     expect(find.byType(DesktopPanelWindowShellPage), findsNothing);
   });
 
-  testWidgets('Linux 浮窗配置不会调用未实现的窗口通道', (WidgetTester tester) async {
+  testWidgets('Linux 浮窗设置最小尺寸并保留默认的阴影和鼠标命中策略', (WidgetTester tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {
       await tester.pumpWidget(
@@ -91,15 +79,9 @@ void main() {
       );
       await tester.pump();
 
-      final Iterable<String> methods = windowManagerCalls.map(
-        (MethodCall call) => call.method,
-      );
-      expect(methods, contains('setAsFrameless'));
-      final MethodCall minimumSizeCall = windowManagerCalls.firstWhere(
-        (MethodCall call) => call.method == 'setMinimumSize',
-      );
-      expect(minimumSizeCall.arguments, containsPair('width', 320.0));
-      expect(minimumSizeCall.arguments, containsPair('height', 90.0));
+      final List<String> methods = nativeWindow.calls;
+      expect(methods, contains('setFrameless'));
+      expect(nativeWindow.configuredMinimumSize, const Size(320, 90));
       expect(methods, isNot(contains('setHasShadow')));
       expect(methods, isNot(contains('setIgnoreMouseEvents')));
     } finally {
@@ -133,10 +115,8 @@ void main() {
         );
         await tester.pump();
 
-        final Iterable<String> methods = windowManagerCalls.map(
-          (MethodCall call) => call.method,
-        );
-        expect(methods, contains('setAsFrameless'));
+        final List<String> methods = nativeWindow.calls;
+        expect(methods, contains('setFrameless'));
         expect(methods, contains('setHasShadow'));
         expect(methods, contains('setIgnoreMouseEvents'));
       } finally {

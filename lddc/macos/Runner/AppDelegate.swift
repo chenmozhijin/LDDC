@@ -34,7 +34,7 @@ final class MacOSDefaultSaveRootAccess {
   private let createBookmark: CreateBookmark
   private let resolveBookmark: ResolveBookmark
   private let startAccessing: StartAccessing
-  private let stopAccessing: StopAccessing
+  private let stopAccessingURL: StopAccessing
   private var activeURL: URL?
   private var activeScopeStarted = false
   private var pendingURL: URL?
@@ -68,7 +68,7 @@ final class MacOSDefaultSaveRootAccess {
     self.createBookmark = createBookmark
     self.resolveBookmark = resolveBookmark
     self.startAccessing = startAccessing
-    self.stopAccessing = stopAccessing
+    self.stopAccessingURL = stopAccessing
   }
 
   func prepare(url: URL) throws -> String {
@@ -243,7 +243,7 @@ final class MacOSDefaultSaveRootAccess {
 
   private func stop(_ url: URL?, started: Bool) {
     if started, let url {
-      stopAccessing(url)
+      stopAccessingURL(url)
     }
   }
 

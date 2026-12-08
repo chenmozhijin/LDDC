@@ -9,7 +9,6 @@
 #include "embedded_panel_channel_plugin.h"
 #include "file_selector_windows/file_selector_windows.h"
 #include "flutter/generated_plugin_registrant.h"
-#include "window_manager/window_manager_plugin.h"
 
 namespace {
 
@@ -78,11 +77,9 @@ void RegisterDesktopMultiWindowChildPlugins(flutter::FlutterEngine* engine) {
     return;
   }
   // desktop_multi_window 会在 Create() 内部注册自己的窗口通道，不能在
-  // callback 中重复注册。浮窗和选择器只补齐显隐、标题、关闭、原生样式
-  // 和选择器打开本地歌词所需插件；FileSelectorWindows 只在实际调用时
+  // callback 中重复注册。窗口管理改走 FFI，通过样式通道取得当前
+  // engine 的 HWND。FileSelectorWindows 只在实际调用时
   // 创建 IFileDialog，不会让未使用该能力的浮窗常驻原生文件对话框。
-  WindowManagerPluginRegisterWithRegistrar(
-      engine->GetRegistrarForPlugin("WindowManagerPlugin"));
   FileSelectorWindowsRegisterWithRegistrar(
       engine->GetRegistrarForPlugin("FileSelectorWindows"));
   RegisterDesktopWindowStylePlugin(engine);

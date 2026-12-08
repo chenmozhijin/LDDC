@@ -466,6 +466,10 @@ try {
       # 并完成校验，再由本 runner 的 finally 显式卸载。
       $flutterArguments += "--no-uninstall"
     }
+    if ($Platform -eq "android" -and $scenarioName -eq "open_lyrics_flow") {
+      # 该场景在 DDS 启动时失败过，保留 VM Service 的启动细节。
+      $flutterArguments += "--verbose"
+    }
 
     Write-Host "Running '$target' with profile '$Profile' on device '$Device' ($Platform)"
     $infrastructureAttempt = 0
@@ -492,6 +496,10 @@ try {
       }
       if ($testExitCode -eq 0) {
         break
+      }
+      if ($Platform -eq "android" -and $scenarioName -eq "open_lyrics_flow") {
+        & adb -s $Device forward --list 2>&1 |
+          Set-Content -LiteralPath (Join-Path $scenarioReportDir "$attemptStage.adb-forward.txt")
       }
 
       $testStarted = Test-ScenarioExecutionStarted -EventReportPath $jsonPath

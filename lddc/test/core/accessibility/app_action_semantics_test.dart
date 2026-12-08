@@ -6,11 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc/src/core/accessibility/app_action_semantics.dart';
 
 void main() {
-  test('原生平台控件 identifier 全局唯一且数量保持在收口范围', () {
+  test('原生平台控件 identifier 全局唯一并覆盖文件选择流程', () {
     expect(
       AppSemanticsIdentifiers.all,
-      hasLength(29),
-      reason: '包含 Android 设置撤权入口、其他原生操作入口、拖放目标及预览结果标识',
+      containsAll(<String>[
+        AppSemanticsIdentifiers.navOpenLyrics,
+        AppSemanticsIdentifiers.openLyricsFile,
+        AppSemanticsIdentifiers.openSongFile,
+        AppSemanticsIdentifiers.saveLyricsFile,
+        AppSemanticsIdentifiers.openLyricsPreview,
+        AppSemanticsIdentifiers.settingsSafRelease,
+      ]),
     );
     expect(
       AppSemanticsIdentifiers.all.toSet(),

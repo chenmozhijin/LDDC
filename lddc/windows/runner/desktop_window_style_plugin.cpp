@@ -1,5 +1,6 @@
 #include "desktop_window_style_plugin.h"
 
+#include <cstdint>
 #include <windows.h>
 
 namespace {
@@ -106,6 +107,12 @@ DesktopWindowStylePlugin::~DesktopWindowStylePlugin() {
 void DesktopWindowStylePlugin::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  if (call.method_name() == "getNativeWindow") {
+    const auto hwnd = ResolveRootWindow(registrar_);
+    result->Success(flutter::EncodableValue(
+        static_cast<int64_t>(reinterpret_cast<intptr_t>(hwnd))));
+    return;
+  }
   if (call.method_name() == "setToolWindow") {
     if (!ApplyToolWindowStyle(ResolveRootWindow(registrar_))) {
       result->Error("style_failed", "failed to apply tool window style");

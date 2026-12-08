@@ -1,8 +1,9 @@
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/foundation.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 
 import '../../../core/logging/logging.dart';
-import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 import 'desktop_main_window_raise_result.dart';
 import 'desktop_main_window_raise_stub.dart'
     if (dart.library.io) 'desktop_main_window_raise_io.dart'

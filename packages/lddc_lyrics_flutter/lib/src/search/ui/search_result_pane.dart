@@ -75,21 +75,43 @@ class SearchResultPane extends StatefulWidget {
 }
 
 class _SearchResultPaneState extends State<SearchResultPane> {
-  double _lastAutoLoadExtent = -1;
-  int _lastAutoLoadRowCount = 0;
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    _lastAutoLoadRowCount = widget.rows.length;
+    _scrollController.addListener(_loadNearBottom);
+    WidgetsBinding.instance.addPostFrameCallback(_loadNearBottomAfterLayout);
   }
 
   @override
   void didUpdateWidget(covariant SearchResultPane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.rows.length != _lastAutoLoadRowCount) {
-      _lastAutoLoadRowCount = widget.rows.length;
-      _lastAutoLoadExtent = -1;
+    if (widget.state.canLoadMore && !oldWidget.state.canLoadMore) {
+      WidgetsBinding.instance.addPostFrameCallback(_loadNearBottomAfterLayout);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _loadNearBottomAfterLayout(Duration _) => _loadNearBottom();
+
+  void _loadNearBottom() {
+    if (!mounted || !_scrollController.hasClients) {
+      return;
+    }
+    final SearchWorkflowState state = widget.controller.state;
+    final ScrollPosition scroll = _scrollController.position;
+    // 页面变高或一页没有增加可滚动高度时，也要用当前的分页状态检查触底。
+    if (state.canLoadMore &&
+        !state.hasLoadMoreFailure &&
+        scroll.hasContentDimensions &&
+        scroll.extentAfter <= 160) {
+      widget.controller.loadMore();
     }
   }
 
@@ -202,7 +224,7 @@ class _SearchResultPaneState extends State<SearchResultPane> {
         ),
       );
     }
-    if (rows.isEmpty) {
+    if (rows.isEmpty && !widget.state.hasMore) {
       final String message = switch (tableState) {
         AsyncEmpty<List<SourceAware>> value =>
           _searchTableStatusText(widget.strings, value.message) ??
@@ -215,11 +237,11 @@ class _SearchResultPaneState extends State<SearchResultPane> {
       return _SearchResultStatus(icon: Icons.inbox_outlined, title: message);
     }
 
-    final bool loadMoreFailed =
-        tableState is AsyncPartial<List<SourceAware>> &&
-        tableState.warningMessage != null &&
-        SearchTableStatusMessage.decode(tableState.warningMessage!).$1 ==
-            SearchTableStatusMessageCode.loadMoreFailed;
+    final bool loadMoreFailed = widget.state.hasLoadMoreFailure;
+    final String? failureDetail =
+        loadMoreFailed && tableState is AsyncPartial<List<SourceAware>>
+        ? SearchTableStatusMessage.decode(tableState.warningMessage!).$2
+        : null;
     final String footerHint = widget.state.isSearching
         ? widget.strings.text(SearchUiTextKey.loadingStepFetching)
         : widget.state.isLoadingMore
@@ -230,23 +252,17 @@ class _SearchResultPaneState extends State<SearchResultPane> {
         ? widget.strings.text(SearchUiTextKey.resultScrollForMore)
         : widget.strings.text(SearchUiTextKey.noMoreResult);
 
-    return NotificationListener<ScrollNotification>(
-      onNotification: (ScrollNotification notification) {
-        if (!canLoadMore) {
-          return false;
-        }
-        final double remaining =
-            notification.metrics.maxScrollExtent - notification.metrics.pixels;
-        if (remaining <= 160) {
-          if (notification.metrics.maxScrollExtent <= _lastAutoLoadExtent + 1) {
-            return false;
-          }
-          _lastAutoLoadExtent = notification.metrics.maxScrollExtent;
-          widget.controller.loadMore();
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (ScrollMetricsNotification notification) {
+        if (notification.depth == 0 && canLoadMore) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            _loadNearBottomAfterLayout,
+          );
         }
         return false;
       },
       child: ListView.builder(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(vertical: 4),
         itemCount: rows.length + 1,
         itemBuilder: (BuildContext context, int index) {
@@ -261,8 +277,9 @@ class _SearchResultPaneState extends State<SearchResultPane> {
                     hint: footerHint,
                     loading:
                         widget.state.isSearching || widget.state.isLoadingMore,
+                    failureDetail: failureDetail,
                     showRetry: loadMoreFailed && canLoadMore,
-                    onRetry: canLoadMore ? widget.controller.loadMore : null,
+                    onRetry: widget.controller.retryFailedSources,
                     strings: widget.strings,
                   ),
                 ),
@@ -302,6 +319,7 @@ class _SearchResultContinuationFooter extends StatelessWidget {
   const _SearchResultContinuationFooter({
     required this.hint,
     required this.loading,
+    required this.failureDetail,
     required this.showRetry,
     required this.onRetry,
     required this.strings,
@@ -309,6 +327,7 @@ class _SearchResultContinuationFooter extends StatelessWidget {
 
   final String hint;
   final bool loading;
+  final String? failureDetail;
   final bool showRetry;
   final VoidCallback? onRetry;
   final SearchUiStrings strings;
@@ -323,7 +342,16 @@ class _SearchResultContinuationFooter extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
         if (loading) const SizedBox(width: 12),
-        Expanded(child: Text(hint)),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(hint),
+              if (failureDetail case final String detail)
+                Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
         if (showRetry) ...<Widget>[
           const SizedBox(width: 12),
           OutlinedButton(

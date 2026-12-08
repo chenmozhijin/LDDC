@@ -1,9 +1,13 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+
 import '../logging/desktop_lyrics_logger.dart';
-import 'package:window_manager/window_manager.dart';
+
+import 'package:lddc_desktop_lyrics/desktop_window_manager.dart';
 
 import 'desktop_window_backend.dart';
 import 'desktop_window_interaction.dart';

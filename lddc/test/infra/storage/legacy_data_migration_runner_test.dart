@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import 'package:lddc/src/core/config/config.dart';
 import 'package:lddc/src/infra/storage/legacy_data_migration_runner.dart';
 
 void main() {
@@ -61,7 +62,10 @@ void main() {
       expect(migratedConfig['lyrics_file_name_fmt'], 'legacy_fmt');
       expect(migratedConfig['default_save_path'], r'D:\Lyrics');
       expect(migratedConfig.containsKey('lyrics.fileNameFormat'), isFalse);
-      expect(migratedConfig.containsKey('schemaVersion'), isFalse);
+      expect(
+        migratedConfig['schemaVersion'],
+        ConfigDefaults.currentSchemaVersion,
+      );
 
       final Map<String, Object?> reportJson = Map<String, Object?>.from(
         jsonDecode(await reportFile.readAsString()) as Map<dynamic, dynamic>,

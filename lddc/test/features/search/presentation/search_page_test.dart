@@ -622,9 +622,8 @@ void main() {
       isA<lyrics_flutter.AsyncError<List<SourceAware>>>(),
     );
     // SnackBar 消失后，结果区仍持有详情和重试入口。
-    ScaffoldMessenger.of(
-      tester.element(find.byType(SearchPage)),
-    ).hideCurrentSnackBar();
+    ScaffoldMessenger.of(tester.element(find.byType(SearchPage)))
+        .hideCurrentSnackBar();
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextButton, '查看详情'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
@@ -651,7 +650,7 @@ void main() {
     expect(find.text('查看详情'), findsNothing);
   });
 
-  testWidgets('搜索结果默认自动续取，仅在续取失败时显示重试动作', (WidgetTester tester) async {
+  testWidgets('搜索结果自动续取失败时显示原因、详情和重试', (WidgetTester tester) async {
     _useLargeSurface(tester);
     final _FakeLyricsApi api = _FakeLyricsApi();
     final List<SourceAware> page1 = List<SourceAware>.generate(
@@ -698,6 +697,7 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('自动续取失败，可重试继续加载剩余结果'), findsOneWidget);
+    expect(find.textContaining('未配置搜索结果'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('search_notice_searchLoadMoreFailed')),
@@ -713,7 +713,13 @@ void main() {
     await tester.tap(find.widgetWithText(SnackBarAction, '查看详情'));
     await tester.pumpAndSettle();
     expect(find.text('搜索错误详情'), findsOneWidget);
-    expect(find.textContaining('未配置搜索结果'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.textContaining('未配置搜索结果'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.widgetWithText(TextButton, '关闭'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('重试'));

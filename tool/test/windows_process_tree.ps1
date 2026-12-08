@@ -97,7 +97,12 @@ function Stop-RemainingRunnerProcesses {
     }
     $identity = "{0}:{1}" -f $current.ProcessId, $current.CreationDate.ToUniversalTime().Ticks
     if ($identity -eq $process.Identity) {
-      Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+      try {
+        Stop-Process -Id $process.Id -Force -ErrorAction Stop
+      } catch {
+        # 进程可能已自行退出，最终结果仍由身份校验后的存活检查决定。
+        Write-Warning "终止受控进程 PID=$($process.Id) 失败：$($_.Exception.Message)"
+      }
     }
   }
   $deadline = [DateTimeOffset]::UtcNow.AddSeconds(5)

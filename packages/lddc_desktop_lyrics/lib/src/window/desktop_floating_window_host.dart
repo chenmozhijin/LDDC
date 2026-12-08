@@ -398,7 +398,7 @@ class DesktopMultiWindowFloatingWindowHost
         ' hostWindowId=$hostWindowId',
       );
       await retryWindowChannel(
-        () => window.setTitle('LDDC Floating Lyrics [$instanceId]'),
+        () => window.setTitle('LDDC Floating Lyrics'),
         instanceId: instanceId,
         operation: 'setFloatingWindowTitle',
       );

@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -6,44 +8,26 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
 
+import 'fake_native_window.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const MethodChannel windowManagerChannel = MethodChannel('window_manager');
   final DesktopSubWindowRuntime runtime = DesktopSubWindowRuntime.instance;
   final DesktopWindowLifecycleRegistryController lifecycle =
       DesktopWindowLifecycleRegistryController.instance;
-  final List<MethodCall> windowManagerCalls = <MethodCall>[];
-  bool windowIsMinimized = false;
-  bool windowIsAlwaysOnTop = false;
+  late FakeNativeWindow nativeWindow;
 
   setUp(() {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     runtime.debugResetForTests();
     lifecycle.debugResetForTests();
-    windowManagerCalls.clear();
-    windowIsMinimized = false;
-    windowIsAlwaysOnTop = false;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(windowManagerChannel, (
-          MethodCall call,
-        ) async {
-          windowManagerCalls.add(call);
-          if (call.method == 'getId') {
-            return 4242;
-          }
-          if (call.method == 'isMinimized') {
-            return windowIsMinimized;
-          }
-          if (call.method == 'isAlwaysOnTop') {
-            return windowIsAlwaysOnTop;
-          }
-          return null;
-        });
+    nativeWindow = FakeNativeWindow();
+    windowManager.debugBindWindow(nativeWindow);
   });
 
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(windowManagerChannel, null);
+  tearDown(() async {
+    await windowManager.setPreventClose(false);
+    windowManager.debugBindWindow(null);
     runtime.debugResetForTests();
     lifecycle.debugResetForTests();
     debugDefaultTargetPlatformOverride = null;
@@ -141,6 +125,7 @@ void main() {
 
   test('Windows 子窗口先卸载根组件再投递标准关闭', () async {
     bool rootDetached = false;
+    await windowManager.setPreventClose(true);
     final _FakeRemoteWindow current = await _initializeFloatingRuntime(
       runtime,
       lifecycle,
@@ -154,10 +139,8 @@ void main() {
 
     expect(rootDetached, isTrue);
     expect(result, isNull);
-    expect(
-      windowManagerCalls.map((MethodCall call) => call.method),
-      containsAllInOrder(<String>['setPreventClose', 'close']),
-    );
+    expect(await windowManager.isPreventClose(), isFalse);
+    expect(nativeWindow.calls, contains('close'));
   });
 
   test('Windows 子窗口会等待原生配置调用收口再卸载根组件', () async {
@@ -201,12 +184,18 @@ void main() {
             role: DesktopWindowRole.floating,
             instanceId: 7,
             hostWindowId: 'main-1',
+            initialWindowRect: WindowRect(
+              left: 20,
+              top: 30,
+              width: 1200,
+              height: 150,
+            ),
           ),
         ),
       ),
     );
     await tester.pump();
-    windowManagerCalls.clear();
+    nativeWindow.calls.clear();
 
     await current.dispatch(
       DesktopWindowMethodNames.floatingUpdateFlags,
@@ -221,9 +210,7 @@ void main() {
       ),
     );
 
-    final Iterable<String> methods = windowManagerCalls.map(
-      (MethodCall call) => call.method,
-    );
+    final List<String> methods = nativeWindow.calls;
     expect(methods, contains('setTitleBarStyle'));
     expect(methods, contains('setHasShadow'));
     expect(methods, contains('setIgnoreMouseEvents'));
@@ -398,12 +385,12 @@ void main() {
   });
 
   test('Windows 选择器 present 会恢复、显示、短暂置顶并聚焦', () async {
-    windowIsMinimized = true;
+    nativeWindow.minimized = true;
     final _FakeRemoteWindow current = await _initializeSelectorRuntime(
       runtime,
       lifecycle,
     );
-    windowManagerCalls.clear();
+    nativeWindow.calls.clear();
 
     await expectLater(
       current.dispatch(DesktopWindowMethodNames.selectorPresent),
@@ -411,7 +398,7 @@ void main() {
     );
 
     expect(
-      windowManagerCalls.map((MethodCall call) => call.method),
+      nativeWindow.calls,
       containsAllInOrder(<String>[
         'isMinimized',
         'restore',
@@ -423,9 +410,7 @@ void main() {
       ]),
     );
     expect(
-      windowManagerCalls.where(
-        (MethodCall call) => call.method == 'setAlwaysOnTop',
-      ),
+      nativeWindow.calls.where((String call) => call == 'setAlwaysOnTop'),
       hasLength(2),
     );
     expect(
@@ -436,19 +421,17 @@ void main() {
 
   test('非 Windows 选择器 present 只恢复、显示并聚焦，不改置顶属性', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    windowIsMinimized = true;
-    windowIsAlwaysOnTop = true;
+    nativeWindow.minimized = true;
+    nativeWindow.alwaysOnTop = true;
     final _FakeRemoteWindow current = await _initializeSelectorRuntime(
       runtime,
       lifecycle,
     );
-    windowManagerCalls.clear();
+    nativeWindow.calls.clear();
 
     await current.dispatch(DesktopWindowMethodNames.selectorPresent);
 
-    final Iterable<String> methods = windowManagerCalls.map(
-      (MethodCall call) => call.method,
-    );
+    final List<String> methods = nativeWindow.calls;
     expect(
       methods,
       containsAllInOrder(<String>[

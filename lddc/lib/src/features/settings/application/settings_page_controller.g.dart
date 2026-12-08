@@ -52,7 +52,7 @@ final class SettingsPageControllerProvider
 }
 
 String _$settingsPageControllerHash() =>
-    r'a75025857d0ed3b93b4194b936a3cb29e6aba3dc';
+    r'620f5a33072de56014adbd3a6ddc8e4964e255eb';
 
 abstract class _$SettingsPageController
     extends $Notifier<PageViewState<SettingsPagePayload>> {

@@ -43,7 +43,15 @@ class LyricsApi implements LyricsClient {
     return _cachedCall<APIResultList<SourceAware>>(
       functionIdentifier: 'LDDC.core.api.lyrics.search',
       policy: const CachePolicy(namespace: 'lyrics_api.search', ttl: _cacheTtl),
-      args: <Object?>[source.value, keyword, searchType.value, page],
+      args: <Object?>[
+        source.value,
+        keyword,
+        searchType.value,
+        page,
+        // QQ 分类协议的分页范围与旧响应不同，旧缓存自然按原时效过期。
+        if (source == Source.qm && searchType != SearchType.songId)
+          'classified',
+      ],
       loader: () async {
         final APIResultList<SourceAware> result =
             await _retryRequest<APIResultList<SourceAware>>(

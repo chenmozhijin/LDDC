@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
 import 'dart:io';
+
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,9 +15,12 @@ import '../../app/shell/app_shell_route.dart';
 import '../../core/logging/logging.dart';
 import '../../core/resource/async_disposal_tracker.dart';
 import '../../core/storage/app_storage_paths_port.dart';
+import '../../platform/desktop/service_host/desktop_host_window_binding.dart';
 import '../../platform/desktop/service_host/desktop_service_bootstrap.dart';
 import '../../platform/desktop/service_host/desktop_service_launch_arguments.dart';
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import '../../platform/desktop/window/desktop_window_providers.dart';
 import 'owned_provider_container_scope.dart';
 
@@ -195,6 +200,7 @@ class DesktopServiceEntrypointRunner {
         await container.read(desktopServiceHostProvider).ensureStarted();
         _logger.info('hidden desktop service host started');
 
+        await bindDesktopHostWindow();
         await AppBootstrap.ensureInitialized();
         AppLogRuntime.updateLevel(AppBootstrap.config.app.logLevel);
         _logger.info('AppBootstrap.ensureInitialized completed');

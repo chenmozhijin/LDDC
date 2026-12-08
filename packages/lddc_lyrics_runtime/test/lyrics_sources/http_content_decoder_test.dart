@@ -3,10 +3,23 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:lddc_lyrics_runtime/lddc_lyrics_runtime.dart';
+import 'package:lddc_lyrics_runtime/src/api/lyrics_sources/http_zlib_decoder_portable.dart';
 import 'package:test/test.dart';
 import '../support/internal_runtime_test_api.dart';
 
 void main() {
+  test('非 IO 实现将 gzip 与 deflate 正文写入输出流', () {
+    final plain = Uint8List.fromList(utf8.encode('portable decoder'));
+    for (final (gzip, encoded) in [
+      (true, GZipEncoder().encode(plain)),
+      (false, ZLibEncoder().encode(plain)),
+    ]) {
+      final output = OutputMemoryStream();
+      decodeZlib(Uint8List.fromList(encoded), output, gzip: gzip);
+      expect(output.getBytes(), orderedEquals(plain));
+    }
+  });
+
   group('decodeHttpBody', () {
     final plain = Uint8List.fromList([
       ...List.filled(16384, 65),

@@ -33,6 +33,11 @@ jobs:
       - name: Resolve workspace dependencies
         run: flutter pub get
 
+      - name: Install Linux native asset dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang pkg-config libgtk-3-dev libx11-dev libxi-dev
+
       - name: Check formatting and static analysis
         id: static_analysis
         continue-on-error: true

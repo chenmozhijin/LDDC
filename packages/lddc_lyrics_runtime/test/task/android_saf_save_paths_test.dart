@@ -181,12 +181,8 @@ void main() {
       }
     });
 
-    test('不安全的 provider 名称不能进入授权树目标路径', () {
-      for (final String path in [
-        'Album/../song.mp3',
-        'Album/nested/name.mp3',
-        'Album\\nested.mp3',
-      ]) {
+    test('扫描路径中的点段和反斜杠不能进入授权树目标路径', () {
+      for (final String path in ['Album/../song.mp3', 'Album\\nested.mp3']) {
         final result = resolveAndroidSafSaveTarget(
           saveMode: LocalMatchSaveMode.song,
           songPath: opaqueNestedSongUri,

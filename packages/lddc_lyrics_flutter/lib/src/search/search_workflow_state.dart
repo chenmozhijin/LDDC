@@ -222,13 +222,22 @@ class SearchWorkflowState {
 
   bool get hasMore {
     final APIResultList<SourceAware>? result = currentPathResult;
-    if (result == null) {
+    if (result == null || result.info is! SearchInfo) {
       return false;
     }
     return result.more.isNotEmpty;
   }
 
   bool get canLoadMore => !isSearching && !isLoadingMore && hasMore;
+
+  bool get hasLoadMoreFailure {
+    return switch (tableState) {
+      AsyncPartial<List<SourceAware>>(warningMessage: final String warning) =>
+        SearchTableStatusMessage.decode(warning).$1 ==
+            SearchTableStatusMessageCode.loadMoreFailed,
+      _ => false,
+    };
+  }
 
   SearchWorkflowState copyWith({
     String? keyword,

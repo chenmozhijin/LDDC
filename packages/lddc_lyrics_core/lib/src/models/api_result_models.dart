@@ -108,8 +108,9 @@ class APIResultList<T extends SourceAware> extends IterableBase<T> {
   /// 仍有下一页的来源集合。
   List<Source> get more => sourceRanges.entries
       .where(
+        // 独立页可能从非零位置开始，是否还有下一页取决于已到达的位置。
         (MapEntry<Source, SourceRange> entry) =>
-            entry.value.length < entry.value.total,
+            entry.value.end + 1 < entry.value.total,
       )
       .map((MapEntry<Source, SourceRange> entry) => entry.key)
       .toList(growable: false);

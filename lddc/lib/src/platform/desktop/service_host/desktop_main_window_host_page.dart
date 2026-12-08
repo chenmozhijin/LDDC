@@ -1,9 +1,11 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 import '../../../core/i18n/i18n.dart';
 import '../../../core/logging/logging.dart';
@@ -16,7 +18,9 @@ import 'desktop_main_window_raise_result.dart';
 import 'desktop_main_window_raise_stub.dart'
     if (dart.library.io) 'desktop_main_window_raise_io.dart'
     as main_window_raise;
+
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+
 import '../window/desktop_window_providers.dart';
 
 final AppLogger _mainWindowLogger = AppLogger.scope('main-window');
@@ -181,7 +185,8 @@ class _DesktopMainWindowHostPageState
       sessionSnapshots: coordinator.sessionSnapshots,
       runWindowAction: coordinator.runWindowAction,
       exitApplication: _forceCloseApplication,
-      iconAsset: _resolveTrayIconAsset(),
+      // 新版托盘插件在 Windows 也支持 PNG，可以直接使用已打包的图标。
+      iconAsset: 'assets/tray_icon.png',
       labels: _trayLabels ?? _buildTrayLabels(),
     );
     _trayController = controller;
@@ -322,13 +327,6 @@ class _DesktopMainWindowHostPageState
       _forceCloseInFlight = false;
       _mainWindowLogger.info('forceCloseApplication end');
     }
-  }
-
-  String _resolveTrayIconAsset() {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      return 'assets/tray_icon.ico';
-    }
-    return 'assets/tray_icon.png';
   }
 
   DesktopTrayLabels _buildTrayLabels() {

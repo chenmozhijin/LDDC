@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-
+import 'dart:math' as math;
 import 'package:lddc_lyrics_core/lddc_lyrics_core.dart';
+
 import '../../lyrics_source/lyrics_source.dart';
 import '../../network/request_cancellation.dart';
 import '../json_api_reader.dart';
@@ -18,11 +19,10 @@ class QmLyricsProvider
     r'</?em>',
     caseSensitive: false,
   );
-  static const int _searchPageSize = 20;
+  static const int _searchPageSize = 30;
 
   static const Map<SearchType, int> _searchTypeMapping = <SearchType, int>{
     SearchType.song: 0,
-    SearchType.artist: 1,
     SearchType.album: 2,
     SearchType.songlist: 3,
   };
@@ -86,119 +86,64 @@ class QmLyricsProvider
     }
 
     await _client.init();
-    final Map<String, Object?> param = <String, Object?>{
-      'ver': 0,
-      'search_id': _buildSearchId(),
-      'sub_searchid': 0,
-      'search_type': _searchTypeMapping[searchType],
-      'query': keyword,
-      'page_id': page,
-      'page_num': _searchPageSize,
-      'remoteplace': '',
-      'highlight': 0,
-      'nqc_flag': 0,
-      'grp': 1,
-      'multi_zhida': 1,
-      'auto_page': 1,
-      'from': '8,',
-      'seqno': page,
-    };
-    final Map<String, Object?> data = await _request(
-      method: 'do_search_v2',
-      module: 'music.adaptor.SearchAdaptorQMMobile',
-      param: param,
-    );
-
-    final SearchInfo info = SearchInfo(
-      source: source,
-      keyword: keyword,
-      searchType: searchType,
-      page: page,
-    );
-    final Map<String, Object?> body = asJsonMap(data['body']);
+    cancellationToken?.throwIfCancelled();
     final int start = (page - 1) * _searchPageSize;
+    final Map<String, Object?> data = await _request(
+      method: 'DoSearchForQQMusicMobile',
+      module: 'music.search.SearchCgiService',
+      param: <String, Object?>{
+        'query': keyword,
+        'highlight': 1,
+        'searchid': _buildSearchId(),
+        'sub_searchid': searchType == SearchType.song ? 0 : 1,
+        'search_type': _searchTypeMapping[searchType],
+        'nqc_flag': 0,
+        'sin': start,
+        'ein': start + _searchPageSize,
+        'page_num': page,
+        'num_per_page': _searchPageSize,
+        'cat': 2,
+        'grp': 1,
+        'remoteplace': page == 1
+            ? 'search.android.keyboard'
+            : 'more.android.keyboard',
+        'from': '8,',
+        'multi_zhida': 1,
+        'sem': 0,
+        'related_data': '',
+        'ambi_data': '',
+      },
+    );
 
-    switch (searchType) {
-      case SearchType.song:
-        final List<Object?> items = _searchItems(
-          body,
-          'item_song',
-          page: page,
-          pageSize: _searchPageSize,
-        );
-        final List<SongInfo> songs = _formatSongInfos(items);
-        return APIResultList<SourceAware>(
-          songs,
-          info: info,
-          // 空页没有条目可供 APIResultList 推断来源，因此必须显式携带 QM 来源，
-          // 否则 Python 基线中的 `[start, start - 1, total]` 会被模型静默丢弃。
-          ranges: <Source, SourceRange>{
-            source: SourceRange(
-              start: start,
-              end: start + songs.length - 1,
-              total: _searchTotal(
-                data: data,
-                body: body,
-                key: 'item_song',
-                itemCount: songs.length,
-                start: start,
-              ),
-            ),
-          },
-        );
-      case SearchType.album:
-        final List<Object?> items = _searchItems(
-          body,
-          'item_album',
-          page: page,
-          pageSize: _searchPageSize,
-        );
-        final List<SongListInfo> albums = _parseAlbumSearchResult(items);
-        return APIResultList<SourceAware>(
-          albums,
-          info: info,
-          ranges: <Source, SourceRange>{
-            source: SourceRange(
-              start: start,
-              end: start + albums.length - 1,
-              total: _searchTotal(
-                data: data,
-                body: body,
-                key: 'item_album',
-                itemCount: albums.length,
-                start: start,
-              ),
-            ),
-          },
-        );
-      case SearchType.songlist:
-        final List<Object?> items = _searchItems(
-          body,
-          'item_songlist',
-          page: page,
-          pageSize: _searchPageSize,
-        );
-        final List<SongListInfo> songlists = _parseSonglistSearchResult(items);
-        return APIResultList<SourceAware>(
-          songlists,
-          info: info,
-          ranges: <Source, SourceRange>{
-            source: SourceRange(
-              start: start,
-              end: start + songlists.length - 1,
-              total: _searchTotal(
-                data: data,
-                body: body,
-                key: 'item_songlist',
-                itemCount: songlists.length,
-                start: start,
-              ),
-            ),
-          },
-        );
-      default:
-        throw LddcApiParamsException('不支持的搜索类型: ${searchType.value}');
-    }
+    final Map<String, Object?> body = asJsonMap(data['body']);
+    final Map<String, Object?> meta = asJsonMap(data['meta']);
+    final int? nextPage = _parseInt(meta['nextpage']);
+    final List<SourceAware> rows = switch (searchType) {
+      SearchType.song => _formatSongInfos(body['item_song']),
+      SearchType.album => _parseAlbumSearchResult(body['item_album']),
+      SearchType.songlist => _parseSonglistSearchResult(body['item_songlist']),
+      _ => throw LddcApiParamsException('不支持的搜索类型: ${searchType.value}'),
+    };
+    final int loaded = start + rows.length;
+    return APIResultList<SourceAware>(
+      rows,
+      info: SearchInfo(
+        source: source,
+        keyword: keyword,
+        searchType: searchType,
+        page: page,
+      ),
+      ranges: <Source, SourceRange>{
+        source: SourceRange(
+          start: start,
+          end: loaded - 1,
+          // 末页以 nextpage 为准，继续时保留服务端给出的估算总数。
+          total: nextPage == null || nextPage == -1
+              ? loaded
+              : math.max(loaded + 1, _parseInt(meta['sum']) ?? 0),
+        ),
+      },
+    );
   }
 
   @override
@@ -429,61 +374,6 @@ class QmLyricsProvider
             BigInt.from(10) +
         BigInt.from(2);
     return '$value,';
-  }
-
-  List<Object?> _searchItems(
-    Map<String, Object?> body,
-    String key, {
-    required int page,
-    required int pageSize,
-  }) {
-    final Object? value = body[key];
-    final List<Object?> items = value is Map
-        ? asJsonList(asJsonMap(value)['items'])
-        : asJsonList(value);
-    if (items.length <= pageSize) {
-      return items;
-    }
-
-    // QM 线上响应可能把前面页一起返回，例如第 2 页返回 40 条。
-    // 必须在映射领域对象前截取当前 20 条窗口，否则范围会重叠、列表会重复，
-    // 下一次分页还会因为累计数量被放大而跳过真实页码。
-    final int start = (page - 1) * pageSize;
-    if (start >= items.length) {
-      return const <Object?>[];
-    }
-    final int requestedEnd = start + pageSize;
-    final int end = requestedEnd < items.length ? requestedEnd : items.length;
-    return items.sublist(start, end);
-  }
-
-  int _searchTotal({
-    required Map<String, Object?> data,
-    required Map<String, Object?> body,
-    required String key,
-    required int itemCount,
-    required int start,
-  }) {
-    final Object? value = body[key];
-    if (value is Map) {
-      final Map<String, Object?> wrapped = asJsonMap(value);
-      for (final String totalKey in const <String>[
-        'total_num',
-        'estimate_sum',
-      ]) {
-        final int? total = _parseInt(wrapped[totalKey]);
-        if (total != null && total > 0) {
-          final int loadedUpperBound = start + itemCount;
-          return total < loadedUpperBound ? loadedUpperBound : total;
-        }
-      }
-    }
-    final int? metaTotal = _parseInt(asJsonMap(data['meta'])['sum']);
-    if (metaTotal != null && metaTotal > 0) {
-      final int loadedUpperBound = start + itemCount;
-      return metaTotal < loadedUpperBound ? loadedUpperBound : metaTotal;
-    }
-    return start + itemCount;
   }
 
   Object? _resolveLyricsToken({

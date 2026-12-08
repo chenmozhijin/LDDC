@@ -68,7 +68,8 @@ jobs:
           choco install 7zip -y --no-progress
           $sfx = 'C:\Program Files\7-Zip\7zSD.sfx'
           if (-not (Test-Path -LiteralPath $sfx)) {
-            throw "runner 镜像没有 7-Zip 安装器 SFX 模块：$sfx"
+            Write-Host 'runner 缺少 7-Zip 安装器 SFX 模块，跳过可选的 onefile 打包。'
+            exit 0
           }
           python lddc/tool/package_release_artifacts.py windows-onefile `
             --release-dir lddc/build/windows/x64/runner/Release `
@@ -522,7 +523,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config dpkg-dev libgtk-3-dev \
-            liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev dbus-x11 \
+            liblzma-dev libstdc++-12-dev libx11-dev libxi-dev dbus-x11 \
             xvfb xauth ffmpeg
       - run: flutter pub get
       - name: Build Linux release
@@ -616,7 +617,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: >-
-          xvfb-run -a --server-args="-screen 0 1600x1000x24"
+          dbus-run-session -- xvfb-run -a --server-args="-screen 0 1600x1000x24"
           pwsh -NoProfile -File tool/test/run_real_integration.ps1
           -Profile platform -Device linux -Platform linux
       # Flutter Linux 当前不会把 Semantics identifier 暴露到 AT-SPI 子树。
@@ -1062,7 +1063,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ios-validation-diagnostics
-          path: lddc/build/integration_reports/ios-native/required-picker/**
+          path: |
+            lddc/build/integration_reports/ios-native/required-picker/**
+            lddc/build/integration_reports/ios-native-unit/**
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload iOS Files observation diagnostics
@@ -1175,7 +1178,6 @@ jobs:
       - run: flutter pub get
       - name: Build macOS x64 release
         id: release_build
-        continue-on-error: true
         working-directory: lddc
         run: flutter build macos --release
       - name: Package macOS x64 release artifacts

@@ -369,7 +369,7 @@ class DesktopMultiWindowSelectorWindowHost
       reason: 'selector-window-created',
     );
     await retryWindowChannel(
-      () => window.setTitle('LDDC Lyrics Selector [$instanceId]'),
+      () => window.setTitle('LDDC Lyrics Selector'),
       instanceId: instanceId,
       operation: 'setSelectorWindowTitle',
     );

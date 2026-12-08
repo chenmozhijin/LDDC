@@ -10,10 +10,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace {
+
+void RegisterDesktopWindowStyleChannel(FlView* view) {
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  auto* channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "lddc/desktop_window_style", FL_METHOD_CODEC(codec));
+  // 通道随当前 view 释放。每个 engine 只会取得承载自己的 GtkWindow。
+  g_object_set_data_full(G_OBJECT(view), "lddc-window-style-channel", channel,
+                         g_object_unref);
+  fl_method_channel_set_method_call_handler(
+      channel,
+      [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
+        if (g_strcmp0(fl_method_call_get_name(call), "getNativeWindow") != 0) {
+          fl_method_call_respond_not_implemented(call, nullptr);
+          return;
+        }
+        auto* window = gtk_widget_get_toplevel(GTK_WIDGET(data));
+        g_autoptr(FlValue) address = fl_value_new_int(
+            GTK_IS_WINDOW(window) ? reinterpret_cast<intptr_t>(window) : 0);
+        fl_method_call_respond_success(call, address, nullptr);
+      },
+      view, nullptr);
+}
 
 constexpr int kPreferredMainWindowContentWidth = 1280;
 constexpr int kPreferredMainWindowContentHeight = 720;
@@ -241,8 +265,12 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  RegisterDesktopWindowStyleChannel(view);
   desktop_multi_window_plugin_set_window_created_callback(
-      [](FlPluginRegistry* registry) { fl_register_plugins(registry); });
+      [](FlPluginRegistry* registry) {
+        fl_register_plugins(registry);
+        RegisterDesktopWindowStyleChannel(FL_VIEW(registry));
+      });
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

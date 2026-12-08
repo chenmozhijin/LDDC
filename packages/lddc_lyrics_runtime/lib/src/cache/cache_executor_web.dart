@@ -6,3 +6,8 @@ import 'package:drift/web.dart';
 Future<QueryExecutor> createCacheExecutorImpl({String? databasePath}) async {
   return WebDatabase('lddc_cache');
 }
+
+// Web 的 Drift 数据库由浏览器存储管理，不能替换桌面 SQLite 文件。
+Future<QueryExecutor> replaceCorruptCacheExecutorImpl({
+  required String databasePath,
+}) => throw UnsupportedError('Web 不支持替换本地缓存数据库文件');

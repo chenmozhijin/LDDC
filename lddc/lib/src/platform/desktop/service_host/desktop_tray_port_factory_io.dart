@@ -1,7 +1,10 @@
+// 托盘插件的原生后端负责菜单回调和句柄释放，应用继续使用上游提供的托盘接口。
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueChanged, VoidCallback;
-import 'package:tray_manager/tray_manager.dart';
+import 'package:tray_manager/legacy.dart';
 
 import 'desktop_tray_port_types.dart';
 

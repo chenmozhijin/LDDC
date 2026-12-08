@@ -126,12 +126,31 @@ class MainFlutterWindow: NSWindow {
     registerForDraggedTypes([.fileURL])
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    Self.registerDesktopWindowStyleChannel(for: flutterViewController)
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
+      MainFlutterWindow.registerDesktopWindowStyleChannel(for: controller)
     }
 
     super.awakeFromNib()
 
+  }
+
+  private static func registerDesktopWindowStyleChannel(for controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: "lddc/desktop_window_style", binaryMessenger: controller.engine.binaryMessenger)
+    channel.setMethodCallHandler { [weak controller] call, result in
+      guard call.method == "getNativeWindow" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      // 取承载这一 engine 的窗口，隐藏时也不会误取另一个活动窗口。
+      guard let window = controller?.view.window else {
+        result(nil)
+        return
+      }
+      result(Int(bitPattern: Unmanaged.passUnretained(window).toOpaque()))
+    }
   }
 
   @objc func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

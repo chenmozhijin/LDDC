@@ -1,8 +1,10 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:lddc_desktop_lyrics/desktop_window_manager.dart';
 
 import 'desktop_sub_window_runtime.dart';
 import 'desktop_window_backend.dart';

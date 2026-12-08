@@ -430,7 +430,13 @@ void main() {
       final LyricsApi api = LyricsApi(registry: registry, cache: cache);
       final String damagedKey = CacheFacade.buildCacheKey(
         functionIdentifier: 'LDDC.core.api.lyrics.search',
-        args: <Object?>[Source.qm.value, 'damaged', SearchType.song.value, 1],
+        args: <Object?>[
+          Source.qm.value,
+          'damaged',
+          SearchType.song.value,
+          1,
+          'classified',
+        ],
       );
       const String retainedKey = 'retained-entry';
       await cache.set('lyrics_api.search', damagedKey, <String, Object?>{

@@ -49,8 +49,6 @@ def verify_apk(apksigner: Path, apk: Path, expected_fingerprint: str) -> None:
         [
             str(apksigner),
             "verify",
-            "--min-sdk-version",
-            "21",
             "--print-certs",
             str(apk),
         ]

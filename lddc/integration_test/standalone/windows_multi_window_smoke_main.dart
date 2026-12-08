@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -8,7 +10,7 @@ import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:lddc/src/platform/desktop/service_host/desktop_host_window_binding.dart';
 import 'package:win32/win32.dart';
 
 import 'package:lddc/src/app/bootstrap/app_entrypoint.dart'
@@ -19,10 +21,14 @@ import '../support/windows_resource_trend.dart';
 
 typedef _GetCurrentProcessNative = IntPtr Function();
 typedef _GetCurrentProcessDart = int Function();
-typedef _GetProcessHandleCountNative =
-    Int32 Function(IntPtr process, Pointer<Uint32> handleCount);
-typedef _GetProcessHandleCountDart =
-    int Function(int process, Pointer<Uint32> handleCount);
+typedef _GetProcessHandleCountNative = Int32 Function(
+  IntPtr process,
+  Pointer<Uint32> handleCount,
+);
+typedef _GetProcessHandleCountDart = int Function(
+  int process,
+  Pointer<Uint32> handleCount,
+);
 typedef _GetGuiResourcesNative = Uint32 Function(IntPtr process, Uint32 flag);
 typedef _GetGuiResourcesDart = int Function(int process, int flag);
 
@@ -49,7 +55,7 @@ Future<void> main(List<String> args) async {
   trace?.write('main_enter');
   WidgetsFlutterBinding.ensureInitialized();
   trace?.write('binding_ready');
-  await windowManager.ensureInitialized();
+  await bindDesktopHostWindow();
   trace?.write('window_manager_ready');
   runApp(const ProviderScope(child: MaterialApp(home: SizedBox.shrink())));
   await WidgetsBinding.instance.endOfFrame;

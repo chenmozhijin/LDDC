@@ -37,14 +37,15 @@ Start-Sleep -Seconds 30
       -Ownership $ownership `
       -Snapshot (Get-NativeProcessSnapshot)
     $ownedChildren = @(Get-RemainingRunnerProcesses -Ownership $ownership)
-    if ($ownedChildren.Count -gt 0) {
+    # 等孙进程已经被追踪，避免只测到直接子进程就开始清理。
+    if ($ownedChildren.Count -ge 2) {
       break
     }
     Start-Sleep -Milliseconds 100
   } while ([DateTimeOffset]::UtcNow -lt $deadline)
 
-  if ($ownedChildren.Count -lt 1) {
-    throw "进程树追踪未发现受控 runner 子进程"
+  if ($ownedChildren.Count -lt 2) {
+    throw "进程树追踪应发现子进程和孙进程，实际发现 $($ownedChildren.Count) 个后代"
   }
 
   $remaining = @(Stop-RemainingRunnerProcesses -Ownership $ownership)

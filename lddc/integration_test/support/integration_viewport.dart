@@ -1,9 +1,12 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lddc/src/platform/desktop/service_host/desktop_host_window_binding.dart';
 import 'package:screen_retriever/screen_retriever.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 const ui.Size kPreferredDesktopContentSize = ui.Size(1280, 720);
 
@@ -109,26 +112,35 @@ Future<IntegrationViewportSnapshot> captureIntegrationViewport(
   double? displayScaleFactor;
 
   if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-    await windowManager.ensureInitialized();
+    await bindDesktopHostWindow();
     windowBounds = await windowManager.getBounds();
-    final List<Display> displays = await screenRetriever.getAllDisplays();
-    Display? currentDisplay;
-    for (final Display display in displays) {
-      final ui.Offset visiblePosition =
-          display.visiblePosition ?? ui.Offset.zero;
-      final ui.Size visibleSize = display.visibleSize ?? display.size;
-      if ((visiblePosition & visibleSize).contains(windowBounds.center)) {
-        currentDisplay = display;
-        break;
+    final List<Display> displays = DisplayManager.instance.getAll();
+    try {
+      Display? primary;
+      for (final display in displays) {
+        final ui.Rect bounds =
+            display.position.toOffset() & display.size.toSize();
+        if (bounds.contains(windowBounds.center)) {
+          displayBounds = bounds;
+          displayVisibleBounds = display.workArea.toRect();
+          displayScaleFactor = display.scaleFactor;
+          break;
+        }
+        if (display.isPrimary) {
+          primary = display;
+        }
+      }
+      if (displayBounds == null && primary != null) {
+        displayBounds = primary.position.toOffset() & primary.size.toSize();
+        displayVisibleBounds = primary.workArea.toRect();
+        displayScaleFactor = primary.scaleFactor;
+      }
+    } finally {
+      // 快照只保留几何值，读取结束后立即释放原生显示器句柄。
+      for (final display in displays) {
+        display.dispose();
       }
     }
-    currentDisplay ??= await screenRetriever.getPrimaryDisplay();
-    final ui.Offset displayPosition =
-        currentDisplay.visiblePosition ?? ui.Offset.zero;
-    displayBounds = displayPosition & currentDisplay.size;
-    displayVisibleBounds =
-        displayPosition & (currentDisplay.visibleSize ?? currentDisplay.size);
-    displayScaleFactor = currentDisplay.scaleFactor?.toDouble();
   }
 
   return IntegrationViewportSnapshot(

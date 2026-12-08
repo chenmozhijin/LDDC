@@ -84,7 +84,7 @@ def find_missing_sources(
         for path in root.rglob("*.dart"):
             relative = normalize_path(str(path.relative_to(root)))
             qualified = normalize_path(f"{prefix}/{relative}") if prefix else relative
-            if is_generated(qualified):
+            if is_generated(qualified) or path.name.endswith(("_web.dart", "_stub.dart")):
                 continue
             if qualified not in coverage and source_has_executable_code(path):
                 missing.append(qualified)
@@ -93,8 +93,6 @@ def find_missing_sources(
 
 def source_has_executable_code(path: Path) -> bool:
     source = path.read_text(encoding="utf-8")
-    if path.name.endswith(("_web.dart", "_stub.dart")):
-        return False
     source_without_directives = re.sub(
         r"(?ms)^\s*(?:import|export|part)\b.*?;",
         "",
@@ -397,7 +395,11 @@ def main() -> int:
                         continue
                     item = coverage.get(source_path)
                     if item is None:
-                        if any(looks_executable(content) for content in lines.values()):
+                        source_file = Path(source_path)
+                        # 常量和纯类型声明没有 VM 计数。平台条件实现仍按实际函数体判断。
+                        if any(looks_executable(content) for content in lines.values()) and (
+                            not source_file.is_file() or source_has_executable_code(source_file)
+                        ):
                             missing_files.append(source_path)
                         continue
                     for line_number in lines:
