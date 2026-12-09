@@ -561,26 +561,36 @@ class DesktopSubWindowRuntime {
   }
 
   Future<bool> _presentSelectorWindow() async {
+    // 宿主的超时只覆盖整个调用。记录各原生步骤的边界，判断卡在哪一条调用，
+    // 或是否已经完成显示但宿主没收到响应。
+    _subWindowRuntimeLogger.debug('selectorPresent begin');
     if (await windowManager.isMinimized()) {
       await windowManager.restore();
     }
 
+    _subWindowRuntimeLogger.debug('selectorPresent show');
     await windowManager.show();
+    _subWindowRuntimeLogger.debug('selectorPresent read topmost');
     final bool wasAlwaysOnTop = await windowManager.isAlwaysOnTop();
     final bool pulseTopmost =
         defaultTargetPlatform == TargetPlatform.windows && !wasAlwaysOnTop;
     if (pulseTopmost) {
+      _subWindowRuntimeLogger.debug('selectorPresent set topmost');
       await windowManager.setAlwaysOnTop(true);
     }
     try {
+      _subWindowRuntimeLogger.debug('selectorPresent focus');
       await windowManager.focus();
     } finally {
       if (pulseTopmost) {
         // 只借助 TOPMOST 触发一次可靠的前台排序，恢复用户原来的窗口属性。
+        _subWindowRuntimeLogger.debug('selectorPresent restore topmost');
         await windowManager.setAlwaysOnTop(false);
       }
     }
+    _subWindowRuntimeLogger.debug('selectorPresent mark visible');
     await markCurrentWindowVisible(reason: 'selector-presented');
+    _subWindowRuntimeLogger.debug('selectorPresent complete');
     return true;
   }
 

@@ -10,6 +10,8 @@ import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lddc_desktop_lyrics/lddc_desktop_lyrics.dart';
+import 'package:lddc/src/core/config/app_config.dart' show AppLogLevel;
+import 'package:lddc/src/core/logging/logging.dart';
 import 'package:lddc/src/platform/desktop/service_host/desktop_host_window_binding.dart';
 import 'package:win32/win32.dart';
 
@@ -41,6 +43,11 @@ const int _kResidentWarmupOperations = 20;
 Future<void> main(List<String> args) async {
   if (DesktopWindowLaunchArguments.isDesktopMultiWindowEntrypoint(args)) {
     await app_entrypoint.runAppEntrypoint(args);
+    if (DesktopSubWindowRuntime.instance.launch.role ==
+        DesktopWindowRole.selector) {
+      // 仅压测入口提高选择器的日志级别，记录显窗超时前执行到的步骤。
+      AppLogRuntime.updateLevel(AppLogLevel.debug);
+    }
     return;
   }
 
