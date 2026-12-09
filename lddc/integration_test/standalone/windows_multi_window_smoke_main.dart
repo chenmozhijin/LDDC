@@ -549,6 +549,21 @@ Future<Map<String, Object?>> _runResidentSmoke(
     await Future<void>.delayed(Duration(seconds: arguments.settleSeconds));
     trace?.write('resident_settle_complete');
     final _ProcessResources settledResources = _readProcessResources();
+    final Map<int, _ProcessResources> idleResourceSamples = {};
+    if (arguments.observeIdleRecovery) {
+      // 窗口保持可见，暂停显隐和配置刷新，观察系统能否自行释放资源。
+      int elapsedSeconds = arguments.settleSeconds;
+      idleResourceSamples[elapsedSeconds] = settledResources;
+      for (final int seconds in const <int>[30, 60]) {
+        if (seconds <= elapsedSeconds) {
+          continue;
+        }
+        await Future<void>.delayed(Duration(seconds: seconds - elapsedSeconds));
+        idleResourceSamples[seconds] = _readProcessResources();
+        elapsedSeconds = seconds;
+        trace?.write('resident_idle_sample seconds=$seconds');
+      }
+    }
     DesktopSelectorRuntimeDiagnostics? selectorDiagnostics;
     bool selectorDiagnosticsPass = true;
     if (arguments.windowMode.includesSelector) {
@@ -703,6 +718,11 @@ Future<Map<String, Object?>> _runResidentSmoke(
       'resources': <String, Object?>{
         'baseline': baseline.toJson(),
         'settledBeforeCleanup': settledResources.toJson(),
+        if (arguments.observeIdleRecovery)
+          'idleSamplesBySecond': <String, Object?>{
+            for (final entry in idleResourceSamples.entries)
+              '${entry.key}': entry.value.toJson(),
+          },
         if (recordSettledCheckpoints)
           'settledCheckpoints': <String, Object?>{
             for (final entry in settledCheckpoints.entries)
@@ -1064,6 +1084,7 @@ class _SmokeArguments {
   const _SmokeArguments({
     required this.cycles,
     required this.settleSeconds,
+    required this.observeIdleRecovery,
     required this.reportPath,
     required this.tracePath,
     required this.windowMode,
@@ -1072,6 +1093,7 @@ class _SmokeArguments {
 
   final int cycles;
   final int settleSeconds;
+  final bool observeIdleRecovery;
   final String reportPath;
   final String? tracePath;
   final _SmokeWindowMode windowMode;
@@ -1080,6 +1102,7 @@ class _SmokeArguments {
   factory _SmokeArguments.parse(List<String> args) {
     int cycles = 100;
     int settleSeconds = 10;
+    bool observeIdleRecovery = false;
     String reportPath = 'build/windows_multi_window_smoke/report.json';
     String? tracePath;
     _SmokeWindowMode windowMode = _SmokeWindowMode.both;
@@ -1089,6 +1112,8 @@ class _SmokeArguments {
         cycles = int.parse(arg.substring('--cycles='.length));
       } else if (arg.startsWith('--settle-seconds=')) {
         settleSeconds = int.parse(arg.substring('--settle-seconds='.length));
+      } else if (arg == '--observe-idle-recovery') {
+        observeIdleRecovery = true;
       } else if (arg.startsWith('--report=')) {
         reportPath = arg.substring('--report='.length);
       } else if (arg.startsWith('--trace=')) {
@@ -1110,6 +1135,7 @@ class _SmokeArguments {
     return _SmokeArguments(
       cycles: cycles,
       settleSeconds: settleSeconds,
+      observeIdleRecovery: observeIdleRecovery,
       reportPath: reportPath,
       tracePath: tracePath,
       windowMode: windowMode,

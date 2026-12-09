@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
   workflow_dispatch:
+    inputs:
+      selector_idle_recovery:
+        description: Observe Windows selector resources up to 60 seconds after stress
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ env:
 
 jobs:
   algorithm-benchmarks:
+    if: ${{ !inputs.selector_idle_recovery }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -51,6 +57,7 @@ jobs:
         with:
           target: integration_test/standalone/windows_multi_window_smoke_main.dart
       - name: Enforce resident window resource thresholds
+        if: ${{ !inputs.selector_idle_recovery }}
         working-directory: lddc
         shell: pwsh
         run: |
@@ -62,7 +69,7 @@ jobs:
             -SettleSeconds 10 `
             -ReportPath build/windows_multi_window_smoke/report.json
       - name: Measure resident floating window resources
-        if: ${{ !cancelled() && steps.build-windows-resource-runner.outcome == 'success' }}
+        if: ${{ !inputs.selector_idle_recovery && !cancelled() && steps.build-windows-resource-runner.outcome == 'success' }}
         working-directory: lddc
         shell: pwsh
         run: |
@@ -73,9 +80,13 @@ jobs:
         if: ${{ !cancelled() && steps.build-windows-resource-runner.outcome == 'success' }}
         working-directory: lddc
         shell: pwsh
+        env:
+          LDDC_SELECTOR_IDLE_RECOVERY: ${{ inputs.selector_idle_recovery }}
         run: |
+          $observeIdleRecovery = $env:LDDC_SELECTOR_IDLE_RECOVERY -eq 'true'
           ./tool/run_windows_multi_window_smoke.ps1 `
             -SkipBuild -Scenario resident -WindowMode selector -Cycles 600 -SettleSeconds 10 `
+            -ObserveIdleRecovery:$observeIdleRecovery `
             -ReportPath build/windows_multi_window_smoke/selector/report.json
       - name: Upload resource report
         if: always()
@@ -87,6 +98,7 @@ jobs:
           retention-days: 7
 
   media-resource-stress:
+    if: ${{ !inputs.selector_idle_recovery }}
     name: Media resource 20 cycles (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

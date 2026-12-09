@@ -10,6 +10,7 @@ param(
   [string]$Scenario = "resident",
   [ValidateSet("Debug", "Release")]
   [string]$Configuration = "Release",
+  [switch]$ObserveIdleRecovery,
   [switch]$SkipBuild
 )
 
@@ -63,6 +64,10 @@ $startInfo.Environment["LDDC_CRASH_TRACE"] = $crashTraceFullPath
 [void]$startInfo.ArgumentList.Add("--trace=$traceFullPath")
 [void]$startInfo.ArgumentList.Add("--window-mode=$WindowMode")
 [void]$startInfo.ArgumentList.Add("--scenario=$Scenario")
+if ($ObserveIdleRecovery) {
+  # 常驻场景在标准采样后继续观察到第 60 秒。
+  [void]$startInfo.ArgumentList.Add('--observe-idle-recovery')
+}
 $startedAt = [DateTimeOffset]::UtcNow
 $exitCode = $null
 $launchError = $null
