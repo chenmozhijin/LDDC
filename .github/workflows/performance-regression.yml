@@ -46,6 +46,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Build resource-boundary runner
+        id: build-windows-resource-runner
         uses: ./.github/actions/build-windows-release
         with:
           target: integration_test/standalone/windows_multi_window_smoke_main.dart
@@ -60,6 +61,22 @@ jobs:
             -Cycles 600 `
             -SettleSeconds 10 `
             -ReportPath build/windows_multi_window_smoke/report.json
+      - name: Measure resident floating window resources
+        if: ${{ !cancelled() && steps.build-windows-resource-runner.outcome == 'success' }}
+        working-directory: lddc
+        shell: pwsh
+        run: |
+          ./tool/run_windows_multi_window_smoke.ps1 `
+            -SkipBuild -Scenario resident -WindowMode floating -Cycles 600 -SettleSeconds 10 `
+            -ReportPath build/windows_multi_window_smoke/floating/report.json
+      - name: Measure resident selector window resources
+        if: ${{ !cancelled() && steps.build-windows-resource-runner.outcome == 'success' }}
+        working-directory: lddc
+        shell: pwsh
+        run: |
+          ./tool/run_windows_multi_window_smoke.ps1 `
+            -SkipBuild -Scenario resident -WindowMode selector -Cycles 600 -SettleSeconds 10 `
+            -ReportPath build/windows_multi_window_smoke/selector/report.json
       - name: Upload resource report
         if: always()
         uses: actions/upload-artifact@v7

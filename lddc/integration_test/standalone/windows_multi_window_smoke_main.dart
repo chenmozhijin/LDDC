@@ -447,9 +447,7 @@ Future<Map<String, Object?>> _runResidentSmoke(
     final _ProcessResources baseline = _readProcessResources();
     trace?.write('resident_baseline_read');
 
-    final bool recordSettledCheckpoints =
-        arguments.cycles == 600 &&
-        arguments.windowMode == _SmokeWindowMode.both;
+    final bool recordSettledCheckpoints = arguments.cycles == 600;
     final Map<int, _ProcessResources> settledCheckpoints = {};
     for (
       int operationIndex = 0;
@@ -514,7 +512,7 @@ Future<Map<String, Object?>> _runResidentSmoke(
       final int completedOperations = operationIndex + 1;
       if (recordSettledCheckpoints &&
           (completedOperations == 99 || completedOperations == 299)) {
-        // 这两轮结束时两扇窗口均可见。按末尾相同的等待时间取样，
+        // 这两轮结束时参与压测的窗口均可见。按末尾相同的等待时间取样，
         // 比较同一进程在不同操作次数下仍保留的资源。
         trace?.write('resident_checkpoint=$completedOperations settle_begin');
         await Future<void>.delayed(Duration(seconds: arguments.settleSeconds));
