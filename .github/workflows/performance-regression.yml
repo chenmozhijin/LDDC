@@ -57,7 +57,7 @@ jobs:
             -SkipBuild `
             -Configuration Release `
             -Scenario resident `
-            -Cycles 100 `
+            -Cycles 600 `
             -SettleSeconds 10 `
             -ReportPath build/windows_multi_window_smoke/report.json
       - name: Upload resource report
