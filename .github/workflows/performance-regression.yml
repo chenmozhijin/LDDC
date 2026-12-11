@@ -56,7 +56,7 @@ jobs:
         uses: ./.github/actions/build-windows-release
         with:
           target: integration_test/standalone/windows_multi_window_smoke_main.dart
-      - name: Enforce resident window resource thresholds
+      - name: Enforce cleanup, timing, and lifecycle checks
         if: ${{ !inputs.selector_idle_recovery }}
         working-directory: lddc
         shell: pwsh

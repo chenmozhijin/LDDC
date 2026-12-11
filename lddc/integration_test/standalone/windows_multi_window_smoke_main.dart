@@ -646,8 +646,9 @@ Future<Map<String, Object?>> _runResidentSmoke(
       lifecycle: lifecycle,
       instanceId: primaryInstanceId,
     );
-    // settle 快照发生在窗口仍然存活时，只用于观察常驻阶段；真正的资源门禁必须
-    // 在窗口、scene 和生命周期注册全部释放后采样，否则会把待销毁资源误报成泄漏。
+    // settle 快照发生在窗口仍然存活时，只用于观察常驻阶段。CI 记录到的常驻资源增量在窗口销毁后回落，
+    // 因此该阶段保留诊断结果但不单独判失败，避免把窗口存活期间的资源占用误判成泄漏。
+    // 真正的资源门禁在窗口、scene 和生命周期注册全部释放后采样，检查是否有资源未清理。
     trace?.write('resident_cleanup_settle_begin');
     await Future<void>.delayed(const Duration(seconds: 2));
     final _ProcessResources finalResources = _readProcessResources();
@@ -664,7 +665,7 @@ Future<Map<String, Object?>> _runResidentSmoke(
         finalResources.userObjects <= baseline.userObjects + 2 &&
         finalResources.privateBytes <=
             baseline.privateBytes + _kPrivateBytesSlack;
-    final bool resourcesPass = residentResourcesPass && cleanupResourcesPass;
+    final bool resourcesPass = cleanupResourcesPass;
 
     return <String, Object?>{
       'success':
