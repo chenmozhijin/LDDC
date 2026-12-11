@@ -1019,9 +1019,10 @@ jobs:
           result_path='build/integration_reports/ios-native-unit/RunnerTests.xcresult'
           rm -rf "$result_path"
           mkdir -p "$(dirname "$result_path")"
+          # xcodebuild test 先构建 Flutter Debug 应用，再执行 XCTest，预留两段的总耗时。
           python ../tool/test/process_group_supervisor.py \
             --phase ios-native-unit \
-            --timeout 600 \
+            --timeout 900 \
             --grace 5 \
             --cwd "$PWD" \
             --status build/integration_reports/ios-native-unit/supervisor.json \
